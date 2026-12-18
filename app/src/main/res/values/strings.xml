@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Librix</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_wayback">Wayback</string>
+    <string name="nav_library">Library</string>
+    <string name="search_placeholder">Search books, audio, video, software…</string>
+    <string name="download_channel_name">Librix Downloads</string>
+    <string name="download_channel_description">Background download progress and completion alerts</string>
+    <string name="playback_channel_name">Librix Media Player</string>
+    <string name="playback_channel_description">Audio and audiobook playback controls</string>
+</resources>

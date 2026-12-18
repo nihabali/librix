@@ -1,0 +1,237 @@
+package com.example.repository
+
+import com.example.core.AppResult
+import com.example.core.FormatUtils
+import com.example.database.BookmarkDao
+import com.example.database.BookmarkEntity
+import com.example.database.CollectionDao
+import com.example.database.CollectionEntity
+import com.example.database.CollectionItemEntity
+import com.example.database.DownloadDao
+import com.example.database.DownloadTaskEntity
+import com.example.database.FavoriteDao
+import com.example.database.FavoriteEntity
+import com.example.database.HistoryDao
+import com.example.database.ListeningProgressEntity
+import com.example.database.ProgressDao
+import com.example.database.ReadingProgressEntity
+import com.example.database.SearchHistoryEntity
+import com.example.database.ViewedHistoryEntity
+import com.example.domain.model.ArchiveItem
+import com.example.domain.model.CollectionSummary
+import com.example.settings.SettingsDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+
+class LibraryRepository(
+  private val favoriteDao: FavoriteDao,
+  private val collectionDao: CollectionDao,
+  private val bookmarkDao: BookmarkDao,
+  private val progressDao: ProgressDao,
+  private val historyDao: HistoryDao,
+  private val downloadDao: DownloadDao,
+  private val archiveRepository: ArchiveRepository,
+  private val settingsDataStore: SettingsDataStore
+) {
+
+  val favorites: Flow<List<FavoriteEntity>> = favoriteDao.observeAll()
+  val bookmarks: Flow<List<BookmarkEntity>> = bookmarkDao.observeAll()
+  val readingProgress: Flow<List<ReadingProgressEntity>> = progressDao.observeAllReading()
+  val listeningProgress: Flow<List<ListeningProgressEntity>> = progressDao.observeAllListening()
+  val recentlyViewed: Flow<List<ViewedHistoryEntity>> = historyDao.observeRecentlyViewed()
+  val searchHistory: Flow<List<SearchHistoryEntity>> = historyDao.observeSearchHistory()
+  val allDownloads: Flow<List<DownloadTaskEntity>> = downloadDao.observeAll()
+  val activeDownloads: Flow<List<DownloadTaskEntity>> = downloadDao.observeActive()
+  val completedDownloads: Flow<List<DownloadTaskEntity>> = downloadDao.observeCompleted()
+
+  val collections: Flow<List<CollectionSummary>> = combine(
+    collectionDao.observeCollections(),
+    collectionDao.observeAllCollectionItems()
+  ) { cols, items ->
+    val grouped = items.groupBy { it.collectionId }
+    cols.map { c ->
+      val list = grouped[c.id].orEmpty()
+      CollectionSummary(
+        id = c.id,
+        name = c.name,
+        description = c.description,
+        coverUrl = c.coverUrl ?: list.firstOrNull()?.thumbnailUrl,
+        itemCount = list.size,
+        createdAt = c.createdAt
+      )
+    }
+  }
+
+  fun observeIsFavorite(identifier: String): Flow<Boolean> =
+    favoriteDao.observeIsFavorite(identifier)
+
+  fun observeBookmarksForItem(identifier: String): Flow<List<BookmarkEntity>> =
+    bookmarkDao.observeForItem(identifier)
+
+  fun observeCollection(id: Long): Flow<CollectionEntity?> =
+    collectionDao.observeCollection(id)
+
+  fun observeCollectionItems(collectionId: Long): Flow<List<CollectionItemEntity>> =
+    collectionDao.observeItemsInCollection(collectionId)
+
+  suspend fun toggleFavorite(item: ArchiveItem): Boolean {
+    val exists = favoriteDao.isFavorite(item.identifier)
+    if (exists) {
+      favoriteDao.deleteByIdentifier(item.identifier)
+      return false
+    } else {
+      favoriteDao.upsert(
+        FavoriteEntity(
+          identifier = item.identifier,
+          title = item.title,
+          creator = item.creator,
+          mediaType = item.mediaType,
+          date = item.date,
+          primaryFormat = item.primaryFormat,
+          thumbnailUrl = item.thumbnailUrl
+        )
+      )
+      return true
+    }
+  }
+
+  suspend fun createCollection(name: String, description: String = "", coverUrl: String? = null): Long {
+    val cleanName = name.trim().ifBlank { "Untitled Collection" }
+    return collectionDao.insertCollection(
+      CollectionEntity(name = cleanName, description = description.trim(), coverUrl = coverUrl)
+    )
+  }
+
+  suspend fun updateCollection(entity: CollectionEntity) {
+    collectionDao.updateCollection(entity.copy(name = entity.name.trim()))
+  }
+
+  suspend fun deleteCollection(id: Long) {
+    collectionDao.deleteCollection(id)
+  }
+
+  suspend fun addItemToCollection(collectionId: Long, item: ArchiveItem) {
+    val nextOrder = collectionDao.getNextSortOrder(collectionId)
+    collectionDao.upsertCollectionItem(
+      CollectionItemEntity(
+        collectionId = collectionId,
+        identifier = item.identifier,
+        title = item.title,
+        creator = item.creator,
+        mediaType = item.mediaType,
+        date = item.date,
+        primaryFormat = item.primaryFormat,
+        thumbnailUrl = item.thumbnailUrl,
+        sortOrder = nextOrder
+      )
+    )
+  }
+
+  suspend fun removeItemFromCollection(collectionId: Long, identifier: String) {
+    collectionDao.removeItemFromCollection(collectionId, identifier)
+  }
+
+  suspend fun moveCollectionItem(collectionId: Long, orderedIdentifiers: List<String>) {
+    orderedIdentifiers.forEachIndexed { idx, id ->
+      collectionDao.updateItemOrder(collectionId, id, idx)
+    }
+  }
+
+  suspend fun addBookmark(
+    identifier: String,
+    itemTitle: String,
+    fileName: String,
+    positionLabel: String,
+    pageOrChapter: Int,
+    scrollOffset: Int = 0,
+    note: String = ""
+  ) {
+    bookmarkDao.insert(
+      BookmarkEntity(
+        identifier = identifier,
+        itemTitle = itemTitle,
+        fileName = fileName,
+        positionLabel = positionLabel,
+        pageOrChapter = pageOrChapter,
+        scrollOffset = scrollOffset,
+        note = note
+      )
+    )
+  }
+
+  suspend fun deleteBookmark(id: Long) = bookmarkDao.deleteById(id)
+
+  suspend fun saveReadingProgress(entity: ReadingProgressEntity) =
+    progressDao.upsertReading(entity)
+
+  suspend fun getReadingProgress(identifier: String, fileName: String): ReadingProgressEntity? =
+    progressDao.getReadingProgress(identifier, fileName)
+
+  suspend fun saveListeningProgress(entity: ListeningProgressEntity) =
+    progressDao.upsertListening(entity)
+
+  suspend fun getListeningProgress(identifier: String, fileName: String): ListeningProgressEntity? =
+    progressDao.getListeningProgress(identifier, fileName)
+
+  suspend fun recordViewed(item: ArchiveItem) {
+    historyDao.upsertViewed(
+      ViewedHistoryEntity(
+        identifier = item.identifier,
+        title = item.title,
+        creator = item.creator,
+        mediaType = item.mediaType,
+        date = item.date,
+        primaryFormat = item.primaryFormat,
+        thumbnailUrl = item.thumbnailUrl,
+        viewedAt = System.currentTimeMillis()
+      )
+    )
+  }
+
+  suspend fun clearViewedHistory() = historyDao.clearViewedHistory()
+
+  suspend fun recordSearch(query: String, mediaTypeId: String) {
+    val clean = query.trim()
+    if (clean.isBlank()) return
+    historyDao.upsertSearch(SearchHistoryEntity(query = clean, mediaTypeId = mediaTypeId))
+  }
+
+  suspend fun deleteSearchHistoryItem(query: String) = historyDao.deleteSearch(query)
+  suspend fun clearSearchHistory() = historyDao.clearSearchHistory()
+
+  /**
+   * Explicit, user-initiated manual sync that pulls supported Internet Archive account favorites
+   * into local Favorites. Never uploads private local collections without server support.
+   */
+  suspend fun syncSupportedAccountFavorites(): AppResult<Int> {
+    val prefs = settingsDataStore.getCurrent()
+    if (!prefs.manualSyncEnabled) {
+      return AppResult.Error("Enable Manual Sync in Settings before syncing.", isRetryable = false)
+    }
+    return when (val result = archiveRepository.fetchAccountFavorites()) {
+      is AppResult.Success -> {
+        var added = 0
+        result.data.forEach { item ->
+          if (!favoriteDao.isFavorite(item.identifier)) {
+            favoriteDao.upsert(
+              FavoriteEntity(
+                identifier = item.identifier,
+                title = item.title,
+                creator = item.creator,
+                mediaType = item.mediaType,
+                date = item.date,
+                primaryFormat = item.primaryFormat,
+                thumbnailUrl = FormatUtils.thumbnailUrlFor(item.identifier)
+              )
+            )
+            added++
+          }
+        }
+        settingsDataStore.setLastSyncTimestamp(System.currentTimeMillis())
+        AppResult.Success(added)
+      }
+      is AppResult.Error -> result
+      is AppResult.Loading -> AppResult.Loading
+    }
+  }
+}

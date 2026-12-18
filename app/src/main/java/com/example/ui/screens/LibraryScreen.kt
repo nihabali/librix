@@ -1,0 +1,620 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.FormatUtils
+import com.example.database.DownloadTaskEntity
+import com.example.ui.components.ArchiveThumbnail
+import com.example.ui.components.EmptyStateView
+import com.example.ui.viewmodel.LibraryViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LibraryScreen(
+  viewModel: LibraryViewModel,
+  onOpenItem: (String) -> Unit,
+  onOpenCollection: (Long) -> Unit,
+  onOpenDownloads: () -> Unit,
+  onOpenBackup: () -> Unit,
+  onOpenSettings: () -> Unit,
+  onOpenDownloadedTask: (DownloadTaskEntity) -> Unit,
+  onResumeReading: (identifier: String, title: String, fileName: String, format: String, thumb: String) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val collections by viewModel.collections.collectAsStateWithLifecycle()
+  val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+  val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+  val readingHistory by viewModel.readingProgress.collectAsStateWithLifecycle()
+  val listeningHistory by viewModel.listeningProgress.collectAsStateWithLifecycle()
+  val recentlyViewed by viewModel.recentlyViewed.collectAsStateWithLifecycle()
+  val completedDownloads by viewModel.completedDownloads.collectAsStateWithLifecycle()
+  val activeDownloads by viewModel.activeDownloads.collectAsStateWithLifecycle()
+
+  var selectedTab by remember { mutableIntStateOf(0) }
+  var showCreateCollection by remember { mutableStateOf(false) }
+
+  val tabs = listOf("Collections", "Downloads", "Favorites", "Bookmarks", "History")
+
+  Scaffold(
+    modifier = modifier.fillMaxSize(),
+    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+    topBar = {
+      TopAppBar(
+        title = { Text("Personal Library") },
+        actions = {
+          IconButton(onClick = onOpenDownloads, modifier = Modifier.testTag("lib_downloads_btn")) {
+            Icon(Icons.Default.Download, contentDescription = "Download Manager")
+          }
+          IconButton(onClick = onOpenBackup, modifier = Modifier.testTag("lib_backup_btn")) {
+            Icon(Icons.Default.Backup, contentDescription = "Backup and Restore")
+          }
+          IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("lib_settings_btn")) {
+            Icon(Icons.Default.Settings, contentDescription = "Settings")
+          }
+        }
+      )
+    },
+    floatingActionButton = {
+      if (selectedTab == 0) {
+        FloatingActionButton(
+          onClick = { showCreateCollection = true },
+          modifier = Modifier.testTag("create_collection_fab")
+        ) {
+          Icon(Icons.Default.Add, contentDescription = "Create Collection")
+        }
+      }
+    }
+  ) { innerPadding ->
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(innerPadding)
+    ) {
+      PrimaryScrollableTabRow(selectedTabIndex = selectedTab) {
+        tabs.forEachIndexed { idx, title ->
+          Tab(
+            selected = selectedTab == idx,
+            onClick = { selectedTab = idx },
+            text = { Text(title) }
+          )
+        }
+      }
+
+      when (selectedTab) {
+        0 -> {
+          if (collections.isEmpty()) {
+            EmptyStateView(
+              icon = Icons.Default.CollectionsBookmark,
+              title = "No local collections yet",
+              subtitle = "Create personal shelves like My Books, Research, or Music.",
+              actionLabel = "Create Collection",
+              onAction = { showCreateCollection = true }
+            )
+          } else {
+            LazyColumn(
+              contentPadding = PaddingValues(16.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              items(collections, key = { it.id }) { col ->
+                Card(
+                  onClick = { onOpenCollection(col.id) },
+                  shape = RoundedCornerShape(14.dp),
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                  modifier = Modifier.fillMaxWidth()
+                ) {
+                  Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    ArchiveThumbnail(
+                      url = col.coverUrl.orEmpty(),
+                      mediaType = "collection",
+                      contentDescription = col.name,
+                      modifier = Modifier
+                        .size(60.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(col.name, style = MaterialTheme.typography.titleMedium)
+                      if (col.description.isNotBlank()) {
+                        Text(
+                          col.description,
+                          style = MaterialTheme.typography.bodySmall,
+                          color = MaterialTheme.colorScheme.onSurfaceVariant,
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis
+                        )
+                      }
+                      Text(
+                        "${col.itemCount} items",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                      )
+                    }
+                    IconButton(onClick = { viewModel.deleteCollection(col.id) }) {
+                      Icon(Icons.Default.DeleteOutline, contentDescription = "Delete collection")
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        1 -> {
+          LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            item {
+              Card(
+                onClick = onOpenDownloads,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                shape = RoundedCornerShape(14.dp)
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Column {
+                    Text("Download Queue & Manager", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                      "${activeDownloads.size} active • ${completedDownloads.size} offline files",
+                      style = MaterialTheme.typography.bodySmall
+                    )
+                  }
+                  Icon(Icons.Default.Download, contentDescription = null)
+                }
+              }
+            }
+            if (completedDownloads.isEmpty()) {
+              item {
+                EmptyStateView(
+                  icon = Icons.Default.Download,
+                  title = "No offline files yet",
+                  subtitle = "Downloaded books, audio, video, and software are stored locally for offline access."
+                )
+              }
+            } else {
+              items(completedDownloads, key = { it.id }) { task ->
+                DownloadTaskCard(
+                  task = task,
+                  onPause = {},
+                  onResume = {},
+                  onRetry = {},
+                  onCancel = {},
+                  onDelete = { viewModel.deleteDownload(task.id) },
+                  onOpen = { onOpenDownloadedTask(task) }
+                )
+              }
+            }
+          }
+        }
+
+        2 -> {
+          if (favorites.isEmpty()) {
+            EmptyStateView(
+              icon = Icons.Default.Favorite,
+              title = "No favorites saved",
+              subtitle = "Tap the heart button on any Internet Archive item to save it locally."
+            )
+          } else {
+            LazyColumn(
+              contentPadding = PaddingValues(16.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              items(favorites, key = { it.identifier }) { fav ->
+                Card(
+                  onClick = { onOpenItem(fav.identifier) },
+                  shape = RoundedCornerShape(12.dp),
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    ArchiveThumbnail(
+                      url = fav.thumbnailUrl,
+                      mediaType = fav.mediaType,
+                      contentDescription = fav.title,
+                      modifier = Modifier
+                        .size(56.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(fav.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+                      Text(fav.creator, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    IconButton(onClick = { viewModel.removeFavorite(fav.identifier) }) {
+                      Icon(Icons.Default.DeleteOutline, contentDescription = "Remove favorite")
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        3 -> {
+          if (bookmarks.isEmpty()) {
+            EmptyStateView(
+              icon = Icons.Default.Bookmark,
+              title = "No bookmarks yet",
+              subtitle = "Bookmark pages or chapters while reading PDF or EPUB books."
+            )
+          } else {
+            LazyColumn(
+              contentPadding = PaddingValues(16.dp),
+              verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+              items(bookmarks, key = { it.id }) { bm ->
+                Card(
+                  onClick = {
+                    val fmt = if (bm.fileName.endsWith(".epub", true)) "EPUB" else "PDF"
+                    onResumeReading(bm.identifier, bm.itemTitle, bm.fileName, fmt, FormatUtils.thumbnailUrlFor(bm.identifier))
+                  },
+                  shape = RoundedCornerShape(12.dp),
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(bm.itemTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                      Text(bm.positionLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                      if (bm.note.isNotBlank()) Text(bm.note, style = MaterialTheme.typography.bodySmall)
+                    }
+                    IconButton(onClick = { viewModel.deleteBookmark(bm.id) }) {
+                      Icon(Icons.Default.DeleteOutline, contentDescription = "Delete bookmark")
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        4 -> {
+          LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            if (readingHistory.isNotEmpty()) {
+              item { Text("Reading Progress", style = MaterialTheme.typography.titleMedium) }
+              items(readingHistory, key = { "read_${it.identifier}_${it.fileName}" }) { r ->
+                Card(
+                  onClick = { onResumeReading(r.identifier, r.itemTitle, r.fileName, r.format, r.thumbnailUrl) },
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(r.itemTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                      Text(
+                        "${r.format} • ${(r.progressPercent * 100).toInt()}% (${r.currentPageOrChapter + 1}/${r.totalPagesOrChapters})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                      )
+                    }
+                  }
+                }
+              }
+            }
+
+            if (listeningHistory.isNotEmpty()) {
+              item { Text("Listening & Watching History", style = MaterialTheme.typography.titleMedium) }
+              items(listeningHistory, key = { "listen_${it.identifier}_${it.fileName}" }) { l ->
+                Card(
+                  onClick = { onOpenItem(l.identifier) },
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                  ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(l.itemTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                      Text(
+                        "${l.mediaKind.uppercase()} • ${FormatUtils.formatDurationMs(l.positionMs)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                      )
+                    }
+                  }
+                }
+              }
+            }
+
+            if (recentlyViewed.isNotEmpty()) {
+              item {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text("Recently Viewed", style = MaterialTheme.typography.titleMedium)
+                  TextButton(onClick = { viewModel.clearViewedHistory() }) { Text("Clear") }
+                }
+              }
+              items(recentlyViewed, key = { "view_${it.identifier}" }) { v ->
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenItem(v.identifier) }
+                    .padding(vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  ArchiveThumbnail(
+                    url = v.thumbnailUrl,
+                    mediaType = v.mediaType,
+                    contentDescription = v.title,
+                    modifier = Modifier
+                      .size(48.dp)
+                      .clip(RoundedCornerShape(8.dp))
+                  )
+                  Spacer(Modifier.width(12.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(v.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(v.creator, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+                }
+              }
+            }
+
+            if (readingHistory.isEmpty() && listeningHistory.isEmpty() && recentlyViewed.isEmpty()) {
+              item {
+                EmptyStateView(
+                  icon = Icons.Default.History,
+                  title = "No history yet",
+                  subtitle = "Items you open, read, or play appear here."
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (showCreateCollection) {
+      var name by remember { mutableStateOf("") }
+      var desc by remember { mutableStateOf("") }
+      AlertDialog(
+        onDismissRequest = { showCreateCollection = false },
+        title = { Text("New Local Collection") },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
+            OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") })
+          }
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              viewModel.createCollection(name, desc)
+              showCreateCollection = false
+            },
+            enabled = name.isNotBlank()
+          ) { Text("Create") }
+        },
+        dismissButton = {
+          TextButton(onClick = { showCreateCollection = false }) { Text("Cancel") }
+        }
+      )
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CollectionDetailScreen(
+  collectionId: Long,
+  viewModel: LibraryViewModel,
+  onBack: () -> Unit,
+  onOpenItem: (String) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val collection by viewModel.observeCollection(collectionId).collectAsStateWithLifecycle(initialValue = null)
+  val items by viewModel.observeCollectionItems(collectionId).collectAsStateWithLifecycle(initialValue = emptyList())
+  var showEditDialog by remember { mutableStateOf(false) }
+
+  Scaffold(
+    modifier = modifier.fillMaxSize(),
+    topBar = {
+      TopAppBar(
+        title = { Text(collection?.name ?: "Collection") },
+        navigationIcon = {
+          IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+          }
+        },
+        actions = {
+          collection?.let {
+            IconButton(onClick = { showEditDialog = true }) {
+              Icon(Icons.Default.Edit, contentDescription = "Edit collection")
+            }
+          }
+        }
+      )
+    }
+  ) { innerPadding ->
+    if (items.isEmpty()) {
+      EmptyStateView(
+        icon = Icons.Default.CollectionsBookmark,
+        title = "Collection is empty",
+        subtitle = "Open any Internet Archive item and tap Add to Collection.",
+        modifier = Modifier.padding(innerPadding)
+      )
+    } else {
+      LazyColumn(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(innerPadding),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        collection?.description?.takeIf { it.isNotBlank() }?.let { desc ->
+          item {
+            Text(
+              text = desc,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        }
+        items(items.size, key = { items[it].identifier }) { index ->
+          val item = items[index]
+          Card(
+            onClick = { onOpenItem(item.identifier) },
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            shape = RoundedCornerShape(12.dp)
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              ArchiveThumbnail(
+                url = item.thumbnailUrl,
+                mediaType = item.mediaType,
+                contentDescription = item.title,
+                modifier = Modifier
+                  .size(56.dp)
+                  .clip(RoundedCornerShape(8.dp))
+              )
+              Spacer(Modifier.width(12.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+                Text(item.creator, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              if (index > 0) {
+                IconButton(onClick = {
+                  val reordered = items.map { it.identifier }.toMutableList()
+                  val moved = reordered.removeAt(index)
+                  reordered.add(index - 1, moved)
+                  viewModel.reorderCollectionItems(collectionId, reordered)
+                }) {
+                  Icon(Icons.Default.ArrowUpward, contentDescription = "Move up")
+                }
+              }
+              if (index < items.lastIndex) {
+                IconButton(onClick = {
+                  val reordered = items.map { it.identifier }.toMutableList()
+                  val moved = reordered.removeAt(index)
+                  reordered.add(index + 1, moved)
+                  viewModel.reorderCollectionItems(collectionId, reordered)
+                }) {
+                  Icon(Icons.Default.ArrowDownward, contentDescription = "Move down")
+                }
+              }
+              IconButton(onClick = { viewModel.removeFromCollection(collectionId, item.identifier) }) {
+                Icon(Icons.Default.DeleteOutline, contentDescription = "Remove from collection")
+              }
+            }
+          }
+        }
+      }
+    }
+
+    val current = collection
+    if (showEditDialog && current != null) {
+      var name by remember(current) { mutableStateOf(current.name) }
+      var desc by remember(current) { mutableStateOf(current.description) }
+      AlertDialog(
+        onDismissRequest = { showEditDialog = false },
+        title = { Text("Rename & Edit Collection") },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
+            OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") })
+          }
+        },
+        confirmButton = {
+          Button(
+            onClick = {
+              viewModel.renameCollection(current, name, desc)
+              showEditDialog = false
+            },
+            enabled = name.isNotBlank()
+          ) { Text("Save") }
+        },
+        dismissButton = {
+          TextButton(onClick = { showEditDialog = false }) { Text("Cancel") }
+        }
+      )
+    }
+  }
+}

@@ -1,0 +1,126 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.AppIconManager
+import com.example.core.AppIconVariant
+import com.example.core.FormatUtils
+import com.example.domain.model.AppPreferences
+import com.example.domain.model.ColorPalettePreset
+import com.example.domain.model.ReaderTheme
+import com.example.domain.model.ReadingFontFamily
+import com.example.domain.model.ThemeMode
+import com.example.domain.model.ViewMode
+import com.example.repository.LibraryRepository
+import com.example.settings.SettingsDataStore
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class StorageStats(
+  val cacheBytes: Long = 0L,
+  val offlineDownloadsBytes: Long = 0L,
+  val databaseBytes: Long = 0L
+)
+
+class SettingsViewModel(
+  private val context: Context,
+  private val settingsDataStore: SettingsDataStore,
+  private val libraryRepository: LibraryRepository
+) : ViewModel() {
+
+  val preferences: StateFlow<AppPreferences> = settingsDataStore.preferences
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferences())
+
+  private val _storageStats = MutableStateFlow(StorageStats())
+  val storageStats: StateFlow<StorageStats> = _storageStats.asStateFlow()
+
+  private val _feedback = MutableStateFlow<String?>(null)
+  val feedback: StateFlow<String?> = _feedback.asStateFlow()
+
+  init {
+    refreshStorageStats()
+  }
+
+  fun refreshStorageStats() {
+    viewModelScope.launch {
+      val stats = withContext(Dispatchers.IO) {
+        val cacheSize = folderSize(context.cacheDir)
+        val dlSize = folderSize(File(context.filesDir, "downloads"))
+        val dbFile = context.getDatabasePath("librix_library.db")
+        val dbSize = if (dbFile.exists()) dbFile.length() else 0L
+        StorageStats(cacheSize, dlSize, dbSize)
+      }
+      _storageStats.value = stats
+    }
+  }
+
+  fun clearCache() {
+    viewModelScope.launch(Dispatchers.IO) {
+      context.cacheDir.deleteRecursively()
+      context.cacheDir.mkdirs()
+      refreshStorageStats()
+      _feedback.value = "Cache cleared."
+    }
+  }
+
+  fun clearSearchHistory() {
+    viewModelScope.launch {
+      libraryRepository.clearSearchHistory()
+      _feedback.value = "Search history cleared."
+    }
+  }
+
+  fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settingsDataStore.setThemeMode(mode) }
+  fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setDynamicColor(enabled) }
+  fun setColorPalette(preset: ColorPalettePreset) = viewModelScope.launch { settingsDataStore.setColorPalette(preset) }
+  fun setAccentOverride(hex: Long?) = viewModelScope.launch { settingsDataStore.setAccentOverride(hex) }
+  fun setViewMode(mode: ViewMode) = viewModelScope.launch { settingsDataStore.setViewMode(mode) }
+  fun setCardCornerRadius(dp: Int) = viewModelScope.launch { settingsDataStore.setCardCornerRadius(dp) }
+  fun setCardDensityCompact(compact: Boolean) = viewModelScope.launch { settingsDataStore.setCardDensityCompact(compact) }
+  fun setItemSpacing(dp: Int) = viewModelScope.launch { settingsDataStore.setItemSpacing(dp) }
+  fun setGridColumns(cols: Int) = viewModelScope.launch { settingsDataStore.setGridColumns(cols) }
+  fun setLargeThumbnails(large: Boolean) = viewModelScope.launch { settingsDataStore.setLargeThumbnails(large) }
+  fun setUiTextScale(scale: Float) = viewModelScope.launch { settingsDataStore.setUiTextScale(scale) }
+  fun setReaderFontSize(sp: Int) = viewModelScope.launch { settingsDataStore.setReaderFontSize(sp) }
+  fun setReaderFontFamily(family: ReadingFontFamily) = viewModelScope.launch { settingsDataStore.setReaderFontFamily(family) }
+  fun setReaderLineSpacing(spacing: Float) = viewModelScope.launch { settingsDataStore.setReaderLineSpacing(spacing) }
+  fun setReaderParagraphSpacing(dp: Int) = viewModelScope.launch { settingsDataStore.setReaderParagraphSpacing(dp) }
+  fun setReaderTheme(theme: ReaderTheme) = viewModelScope.launch { settingsDataStore.setReaderTheme(theme) }
+  fun setDefaultPlaybackSpeed(speed: Float) = viewModelScope.launch { settingsDataStore.setDefaultPlaybackSpeed(speed) }
+  fun setAutoResumeMedia(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setAutoResumeMedia(enabled) }
+  fun setDefaultSleepTimer(minutes: Int) = viewModelScope.launch { settingsDataStore.setDefaultSleepTimer(minutes) }
+  fun setDownloadTreeUri(uri: String?) = viewModelScope.launch { settingsDataStore.setDownloadTreeUri(uri) }
+  fun setMaxConcurrentDownloads(count: Int) = viewModelScope.launch { settingsDataStore.setMaxConcurrentDownloads(count) }
+  fun setWifiOnlyDownloads(wifiOnly: Boolean) = viewModelScope.launch { settingsDataStore.setWifiOnlyDownloads(wifiOnly) }
+  fun setDownloadNotifications(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setDownloadNotifications(enabled) }
+  fun setAutoRetryDownloads(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setAutoRetryDownloads(enabled) }
+  fun setManualSyncEnabled(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setManualSyncEnabled(enabled) }
+
+  fun selectAppIcon(variant: AppIconVariant) {
+    viewModelScope.launch {
+      settingsDataStore.setAppIconVariant(variant.id)
+      AppIconManager.applyIconVariant(context, variant)
+      _feedback.value = "App icon updated to ${variant.displayName}."
+    }
+  }
+
+  fun clearFeedback() {
+    _feedback.value = null
+  }
+
+  fun formatBytes(bytes: Long): String = FormatUtils.formatBytes(bytes)
+
+  private fun folderSize(file: File): Long {
+    if (!file.exists()) return 0L
+    if (file.isFile) return file.length()
+    return file.listFiles()?.sumOf { folderSize(it) } ?: 0L
+  }
+}

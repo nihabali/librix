@@ -1,0 +1,145 @@
+package com.example.domain.model
+
+enum class MediaTypeFilter(
+  val id: String,
+  val label: String,
+  val apiMediaType: String?
+) {
+  ALL("all", "All", null),
+  BOOKS("books", "Books", "texts"),
+  AUDIO("audio", "Audio", "audio"),
+  VIDEO("video", "Video", "movies"),
+  SOFTWARE("software", "Software", "software"),
+  IMAGES("images", "Images", "image"),
+  TEXTS("texts", "Texts", "texts"),
+  WEB("web", "Web Archives", "web"),
+  OTHER("other", "Other", "data");
+
+  companion object {
+    fun fromId(id: String): MediaTypeFilter =
+      entries.firstOrNull { it.id == id } ?: ALL
+  }
+}
+
+enum class SortOption(val id: String, val label: String, val apiSort: String) {
+  RELEVANCE("relevance", "Relevance", ""),
+  POPULARITY("popularity", "Most Viewed", "downloads desc"),
+  DATE_ADDED("date_added", "Date Added", "addeddate desc"),
+  PUBLICATION_DATE("pub_date", "Publication Date", "date desc"),
+  TITLE("title", "Title (A–Z)", "titleSorter asc");
+
+  companion object {
+    fun fromId(id: String): SortOption = entries.firstOrNull { it.id == id } ?: RELEVANCE
+  }
+}
+
+enum class ViewMode(val id: String, val label: String) {
+  STANDARD_CARD("standard", "Standard Card View"),
+  COMPACT_CARD("compact", "Compact Card View"),
+  LIST("list", "List View"),
+  GRID("grid", "Grid View");
+
+  companion object {
+    fun fromId(id: String): ViewMode = entries.firstOrNull { it.id == id } ?: STANDARD_CARD
+  }
+}
+
+enum class SearchFieldScope(val id: String, val label: String) {
+  ALL("all", "All Fields"),
+  TITLE("title", "Title"),
+  CREATOR("creator", "Creator"),
+  SUBJECT("subject", "Subject"),
+  IDENTIFIER("identifier", "Identifier")
+}
+
+data class SearchFilter(
+  val query: String = "",
+  val scope: SearchFieldScope = SearchFieldScope.ALL,
+  val mediaType: MediaTypeFilter = MediaTypeFilter.ALL,
+  val yearFrom: String = "",
+  val yearTo: String = "",
+  val creator: String = "",
+  val language: String = "",
+  val collection: String = "",
+  val format: String = "",
+  val publicOnly: Boolean = true,
+  val sort: SortOption = SortOption.RELEVANCE
+)
+
+data class ArchiveItem(
+  val identifier: String,
+  val title: String,
+  val creator: String,
+  val mediaType: String,
+  val date: String,
+  val description: String,
+  val downloads: Long,
+  val primaryFormat: String,
+  val collection: List<String>,
+  val subjects: List<String>,
+  val language: String,
+  val thumbnailUrl: String,
+  val isRestricted: Boolean = false
+)
+
+data class ArchiveFile(
+  val name: String,
+  val format: String,
+  val sizeBytes: Long,
+  val source: String,
+  val title: String?,
+  val track: String?,
+  val lengthSeconds: Double?,
+  val md5: String?,
+  val isPrivate: Boolean = false
+) {
+  val isPdf: Boolean
+    get() = name.endsWith(".pdf", ignoreCase = true) || format.contains("PDF", ignoreCase = true)
+
+  val isEpub: Boolean
+    get() = name.endsWith(".epub", ignoreCase = true) || format.contains("EPUB", ignoreCase = true)
+
+  val isAudio: Boolean
+    get() {
+      val lower = name.lowercase()
+      return lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".flac") ||
+        lower.endsWith(".m4a") || lower.endsWith(".wav") || lower.endsWith(".opus")
+    }
+
+  val isVideo: Boolean
+    get() {
+      val lower = name.lowercase()
+      return lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") ||
+        lower.endsWith(".ogv") || lower.endsWith(".m4v")
+    }
+
+  val isSubtitle: Boolean
+    get() {
+      val lower = name.lowercase()
+      return lower.endsWith(".srt") || lower.endsWith(".vtt")
+    }
+
+  val isStreamableOrReadable: Boolean
+    get() = isPdf || isEpub || isAudio || isVideo
+}
+
+data class ItemMetadata(
+  val identifier: String,
+  val title: String,
+  val creator: String,
+  val description: String,
+  val publicationDate: String,
+  val publisher: String,
+  val language: String,
+  val subjects: List<String>,
+  val collections: List<String>,
+  val mediaType: String,
+  val licenseUrl: String?,
+  val rights: String?,
+  val downloads: Long?,
+  val itemSizeBytes: Long?,
+  val files: List<ArchiveFile>,
+  val isRestricted: Boolean,
+  val isDark: Boolean,
+  val thumbnailUrl: String
+)

@@ -1,0 +1,546 @@
+package com.example.ui.navigation
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.core.FormatUtils
+import com.example.database.DownloadTaskEntity
+import com.example.di.AppContainer
+import com.example.domain.model.ArchiveItem
+import com.example.ui.components.MiniAudioPlayerBar
+import com.example.ui.screens.AccountScreen
+import com.example.ui.screens.AudioPlayerScreen
+import com.example.ui.screens.BackupRestoreScreen
+import com.example.ui.screens.CollectionDetailScreen
+import com.example.ui.screens.DownloadManagerScreen
+import com.example.ui.screens.EpubReaderScreen
+import com.example.ui.screens.ExploreScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ItemDetailsScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.PdfReaderScreen
+import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.VideoPlayerScreen
+import com.example.ui.screens.WaybackScreen
+import com.example.ui.screens.WaybackWebViewScreen
+import com.example.ui.viewmodel.AccountViewModel
+import com.example.ui.viewmodel.BackupViewModel
+import com.example.ui.viewmodel.ExploreViewModel
+import com.example.ui.viewmodel.HomeViewModel
+import com.example.ui.viewmodel.ItemDetailsViewModel
+import com.example.ui.viewmodel.LibraryViewModel
+import com.example.ui.viewmodel.LibrixViewModelFactory
+import com.example.ui.viewmodel.SearchViewModel
+import com.example.ui.viewmodel.SettingsViewModel
+import com.example.ui.viewmodel.WaybackViewModel
+
+enum class BottomNavTab(
+  val route: String,
+  val label: String,
+  val selectedIcon: ImageVector,
+  val unselectedIcon: ImageVector
+) {
+  HOME("home", "Home", Icons.Filled.Home, Icons.Outlined.Home),
+  EXPLORE("explore", "Explore", Icons.Filled.Explore, Icons.Outlined.Explore),
+  WAYBACK("wayback", "Wayback", Icons.Filled.History, Icons.Outlined.History),
+  LIBRARY("library", "Library", Icons.Filled.Bookmarks, Icons.Outlined.Bookmarks)
+}
+
+object LibrixRoutes {
+  const val SEARCH = "search"
+  const val DETAILS = "details/{identifier}"
+  const val DOWNLOADS = "downloads"
+  const val PDF_READER = "pdf_reader?id={id}&title={title}&file={file}&local={local}&thumb={thumb}"
+  const val EPUB_READER = "epub_reader?id={id}&title={title}&file={file}&local={local}&thumb={thumb}"
+  const val AUDIO_PLAYER = "audio_player"
+  const val VIDEO_PLAYER = "video_player?id={id}&title={title}&creator={creator}&file={file}&local={local}&thumb={thumb}&subs={subs}"
+  const val WAYBACK_WEB = "wayback_web?url={url}&title={title}"
+  const val COLLECTION_DETAIL = "collection/{collectionId}"
+  const val ACCOUNT = "account"
+  const val BACKUP = "backup"
+  const val SETTINGS = "settings"
+
+  fun details(identifier: String) = "details/${Uri.encode(identifier)}"
+  fun pdfReader(id: String, title: String, file: String, local: String?, thumb: String) =
+    "pdf_reader?id=${Uri.encode(id)}&title=${Uri.encode(title)}&file=${Uri.encode(file)}&local=${Uri.encode(local.orEmpty())}&thumb=${Uri.encode(thumb)}"
+  fun epubReader(id: String, title: String, file: String, local: String?, thumb: String) =
+    "epub_reader?id=${Uri.encode(id)}&title=${Uri.encode(title)}&file=${Uri.encode(file)}&local=${Uri.encode(local.orEmpty())}&thumb=${Uri.encode(thumb)}"
+  fun videoPlayer(id: String, title: String, creator: String, file: String, local: String?, thumb: String, subs: List<String>) =
+    "video_player?id=${Uri.encode(id)}&title=${Uri.encode(title)}&creator=${Uri.encode(creator)}&file=${Uri.encode(file)}&local=${Uri.encode(local.orEmpty())}&thumb=${Uri.encode(thumb)}&subs=${Uri.encode(subs.joinToString("|"))}"
+  fun waybackWeb(url: String, title: String) =
+    "wayback_web?url=${Uri.encode(url)}&title=${Uri.encode(title)}"
+  fun collection(id: Long) = "collection/$id"
+}
+
+@Composable
+fun LibrixAppRoot(
+  container: AppContainer,
+  useNavigationRail: Boolean
+) {
+  val context = LocalContext.current
+  val navController = rememberNavController()
+  val factory = LibrixViewModelFactory(container)
+
+  val settingsVm: SettingsViewModel = viewModel(factory = factory)
+  val homeVm: HomeViewModel = viewModel(factory = factory)
+  val exploreVm: ExploreViewModel = viewModel(factory = factory)
+  val searchVm: SearchViewModel = viewModel(factory = factory)
+  val waybackVm: WaybackViewModel = viewModel(factory = factory)
+  val libraryVm: LibraryViewModel = viewModel(factory = factory)
+  val accountVm: AccountViewModel = viewModel(factory = factory)
+  val backupVm: BackupViewModel = viewModel(factory = factory)
+
+  val preferences by settingsVm.preferences.collectAsStateWithLifecycle()
+  val favoriteIds by homeVm.favoriteIds.collectAsStateWithLifecycle()
+  val account by accountVm.account.collectAsStateWithLifecycle()
+  val playbackState by container.mediaController.state.collectAsStateWithLifecycle()
+
+  val navBackStackEntry by navController.currentBackStackEntryAsState()
+  val currentRoute = navBackStackEntry?.destination?.route
+  val topLevelRoutes = BottomNavTab.entries.map { it.route }.toSet()
+  val showChrome = currentRoute in topLevelRoutes
+
+  fun shareItem(title: String, url: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+      type = "text/plain"
+      putExtra(Intent.EXTRA_SUBJECT, title)
+      putExtra(Intent.EXTRA_TEXT, "$title\n$url")
+    }
+    context.startActivity(Intent.createChooser(intent, "Share via"))
+  }
+
+  fun openExternalUrl(url: String) {
+    runCatching {
+      context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+  }
+
+  fun openDownloadedTask(task: DownloadTaskEntity) {
+    val lower = task.fileName.lowercase()
+    when {
+      lower.endsWith(".pdf") -> navController.navigate(
+        LibrixRoutes.pdfReader(task.identifier, task.itemTitle, task.fileName, task.localFilePath, task.thumbnailUrl)
+      )
+      lower.endsWith(".epub") -> navController.navigate(
+        LibrixRoutes.epubReader(task.identifier, task.itemTitle, task.fileName, task.localFilePath, task.thumbnailUrl)
+      )
+      lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".flac") || lower.endsWith(".m4a") -> {
+        val fileObj = com.example.domain.model.ArchiveFile(
+          name = task.fileName,
+          format = task.format,
+          sizeBytes = task.totalBytes,
+          source = "local",
+          title = task.fileName.substringAfterLast('/'),
+          track = null,
+          lengthSeconds = null,
+          md5 = null
+        )
+        container.mediaController.playArchiveAudio(
+          identifier = task.identifier,
+          itemTitle = task.itemTitle,
+          creator = "Offline Library",
+          thumbnailUrl = task.thumbnailUrl,
+          audioFiles = listOf(fileObj),
+          startFileName = task.fileName,
+          localFilesMap = mapOf(task.fileName to java.io.File(task.localFilePath))
+        )
+        navController.navigate(LibrixRoutes.AUDIO_PLAYER)
+      }
+      lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") -> {
+        navController.navigate(
+          LibrixRoutes.videoPlayer(
+            id = task.identifier,
+            title = task.itemTitle,
+            creator = "Offline Library",
+            file = task.fileName,
+            local = task.localFilePath,
+            thumb = task.thumbnailUrl,
+            subs = emptyList()
+          )
+        )
+      }
+      else -> libraryVm.openDownloadExternally(task)
+    }
+  }
+
+  fun navigateTab(tab: BottomNavTab) {
+    navController.navigate(tab.route) {
+      popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+      launchSingleTop = true
+      restoreState = true
+    }
+  }
+
+  Row(modifier = Modifier.fillMaxSize()) {
+    if (useNavigationRail && showChrome) {
+      NavigationRail {
+        BottomNavTab.entries.forEach { tab ->
+          val selected = navBackStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
+          NavigationRailItem(
+            selected = selected,
+            onClick = { navigateTab(tab) },
+            icon = { Icon(if (selected) tab.selectedIcon else tab.unselectedIcon, contentDescription = tab.label) },
+            label = { Text(tab.label) },
+            modifier = Modifier.testTag("nav_${tab.route}")
+          )
+        }
+      }
+    }
+
+    Scaffold(
+      modifier = Modifier.weight(1f),
+      contentWindowInsets = WindowInsets(0, 0, 0, 0),
+      bottomBar = {
+        Column {
+          if (showChrome && playbackState.hasActiveMedia) {
+            MiniAudioPlayerBar(
+              playbackState = playbackState,
+              onOpenFullPlayer = { navController.navigate(LibrixRoutes.AUDIO_PLAYER) },
+              onTogglePlayPause = { container.mediaController.togglePlayPause() },
+              onSkipNext = { container.mediaController.skipNext() }
+            )
+          }
+          if (!useNavigationRail && showChrome) {
+            NavigationBar {
+              BottomNavTab.entries.forEach { tab ->
+                val selected = navBackStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
+                NavigationBarItem(
+                  selected = selected,
+                  onClick = { navigateTab(tab) },
+                  icon = {
+                    Icon(
+                      imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                      contentDescription = tab.label
+                    )
+                  },
+                  label = { Text(tab.label) },
+                  modifier = Modifier.testTag("nav_${tab.route}")
+                )
+              }
+            }
+          }
+        }
+      }
+    ) { innerPadding ->
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(innerPadding)
+      ) {
+        NavHost(
+          navController = navController,
+          startDestination = BottomNavTab.HOME.route
+        ) {
+          composable(BottomNavTab.HOME.route) {
+            HomeScreen(
+              viewModel = homeVm,
+              preferences = preferences,
+              isSignedIn = account.isSignedIn,
+              onOpenSearch = {
+                navController.navigate(LibrixRoutes.SEARCH) {
+                  launchSingleTop = true
+                }
+              },
+              onOpenAccount = { navController.navigate(LibrixRoutes.ACCOUNT) },
+              onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
+              onOpenViewAll = { title, query ->
+                exploreVm.openCustomQuery(title, "Browse Internet Archive", query)
+                navigateTab(BottomNavTab.EXPLORE)
+              },
+              onShareItem = { item -> shareItem(item.title, FormatUtils.detailsUrlFor(item.identifier)) },
+              onOpenOnWeb = { item -> openExternalUrl(FormatUtils.detailsUrlFor(item.identifier)) }
+            )
+          }
+
+          composable(BottomNavTab.EXPLORE.route) {
+            ExploreScreen(
+              viewModel = exploreVm,
+              preferences = preferences,
+              favoriteIds = favoriteIds,
+              onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
+              onToggleFavorite = { item -> homeVm.toggleFavorite(item) },
+              onShareItem = { item -> shareItem(item.title, FormatUtils.detailsUrlFor(item.identifier)) },
+              onOpenOnWeb = { item -> openExternalUrl(FormatUtils.detailsUrlFor(item.identifier)) }
+            )
+          }
+
+          composable(LibrixRoutes.SEARCH) {
+            SearchScreen(
+              viewModel = searchVm,
+              preferences = preferences,
+              favoriteIds = favoriteIds,
+              onBack = { navController.popBackStack() },
+              onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
+              onToggleFavorite = { item -> homeVm.toggleFavorite(item) },
+              onShareItem = { item -> shareItem(item.title, FormatUtils.detailsUrlFor(item.identifier)) },
+              onOpenOnWeb = { item -> openExternalUrl(FormatUtils.detailsUrlFor(item.identifier)) }
+            )
+          }
+
+          composable(BottomNavTab.WAYBACK.route) {
+            WaybackScreen(
+              viewModel = waybackVm,
+              onOpenArchivedUrl = { url, title ->
+                navController.navigate(LibrixRoutes.waybackWeb(url, title))
+              }
+            )
+          }
+
+          composable(BottomNavTab.LIBRARY.route) {
+            LibraryScreen(
+              viewModel = libraryVm,
+              onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
+              onOpenCollection = { colId -> navController.navigate(LibrixRoutes.collection(colId)) },
+              onOpenDownloads = { navController.navigate(LibrixRoutes.DOWNLOADS) },
+              onOpenBackup = { navController.navigate(LibrixRoutes.BACKUP) },
+              onOpenSettings = { navController.navigate(LibrixRoutes.SETTINGS) },
+              onOpenDownloadedTask = { task -> openDownloadedTask(task) },
+              onResumeReading = { id, title, file, format, thumb ->
+                if (format.equals("EPUB", ignoreCase = true) || file.endsWith(".epub", true)) {
+                  navController.navigate(LibrixRoutes.epubReader(id, title, file, null, thumb))
+                } else {
+                  navController.navigate(LibrixRoutes.pdfReader(id, title, file, null, thumb))
+                }
+              }
+            )
+          }
+
+          composable(
+            route = LibrixRoutes.DETAILS,
+            arguments = listOf(navArgument("identifier") { type = NavType.StringType })
+          ) { entry ->
+            val identifier = entry.arguments?.getString("identifier").orEmpty()
+            val detailsVm: ItemDetailsViewModel = viewModel(
+              key = "details_$identifier",
+              factory = LibrixViewModelFactory(container, identifierArg = identifier)
+            )
+            ItemDetailsScreen(
+              viewModel = detailsVm,
+              onBack = { navController.popBackStack() },
+              onOpenPdf = { id, title, file, local, thumb ->
+                navController.navigate(LibrixRoutes.pdfReader(id, title, file, local, thumb))
+              },
+              onOpenEpub = { id, title, file, local, thumb ->
+                navController.navigate(LibrixRoutes.epubReader(id, title, file, local, thumb))
+              },
+              onPlayAudio = { meta, startFile, localMap ->
+                val audioList = meta.files.filter { it.isAudio }
+                container.mediaController.playArchiveAudio(
+                  identifier = meta.identifier,
+                  itemTitle = meta.title,
+                  creator = meta.creator,
+                  thumbnailUrl = meta.thumbnailUrl,
+                  audioFiles = audioList,
+                  startFileName = startFile.name,
+                  localFilesMap = localMap
+                )
+                navController.navigate(LibrixRoutes.AUDIO_PLAYER)
+              },
+              onWatchVideo = { meta, videoFile, subs, localFile ->
+                navController.navigate(
+                  LibrixRoutes.videoPlayer(
+                    id = meta.identifier,
+                    title = meta.title,
+                    creator = meta.creator,
+                    file = videoFile.name,
+                    local = localFile?.absolutePath,
+                    thumb = meta.thumbnailUrl,
+                    subs = subs.map { it.name }
+                  )
+                )
+              },
+              onShare = { title, url -> shareItem(title, url) },
+              onOpenOnWeb = { url -> openExternalUrl(url) },
+              onOpenDownloads = { navController.navigate(LibrixRoutes.DOWNLOADS) }
+            )
+          }
+
+          composable(LibrixRoutes.DOWNLOADS) {
+            DownloadManagerScreen(
+              viewModel = libraryVm,
+              onBack = { navController.popBackStack() },
+              onOpenDownloadedTask = { task -> openDownloadedTask(task) }
+            )
+          }
+
+          composable(
+            route = LibrixRoutes.PDF_READER,
+            arguments = listOf(
+              navArgument("id") { type = NavType.StringType },
+              navArgument("title") { type = NavType.StringType },
+              navArgument("file") { type = NavType.StringType },
+              navArgument("local") { type = NavType.StringType; defaultValue = "" },
+              navArgument("thumb") { type = NavType.StringType; defaultValue = "" }
+            )
+          ) { entry ->
+            val args = entry.arguments!!
+            PdfReaderScreen(
+              identifier = args.getString("id").orEmpty(),
+              itemTitle = args.getString("title").orEmpty(),
+              fileName = args.getString("file").orEmpty(),
+              localFilePath = args.getString("local")?.takeIf { it.isNotBlank() },
+              thumbnailUrl = args.getString("thumb").orEmpty(),
+              libraryRepository = container.libraryRepository,
+              onBack = { navController.popBackStack() }
+            )
+          }
+
+          composable(
+            route = LibrixRoutes.EPUB_READER,
+            arguments = listOf(
+              navArgument("id") { type = NavType.StringType },
+              navArgument("title") { type = NavType.StringType },
+              navArgument("file") { type = NavType.StringType },
+              navArgument("local") { type = NavType.StringType; defaultValue = "" },
+              navArgument("thumb") { type = NavType.StringType; defaultValue = "" }
+            )
+          ) { entry ->
+            val args = entry.arguments!!
+            EpubReaderScreen(
+              identifier = args.getString("id").orEmpty(),
+              itemTitle = args.getString("title").orEmpty(),
+              fileName = args.getString("file").orEmpty(),
+              localFilePath = args.getString("local")?.takeIf { it.isNotBlank() },
+              thumbnailUrl = args.getString("thumb").orEmpty(),
+              preferences = preferences,
+              settingsDataStore = container.settingsDataStore,
+              libraryRepository = container.libraryRepository,
+              onBack = { navController.popBackStack() }
+            )
+          }
+
+          composable(LibrixRoutes.AUDIO_PLAYER) {
+            AudioPlayerScreen(
+              mediaController = container.mediaController,
+              onBack = { navController.popBackStack() }
+            )
+          }
+
+          composable(
+            route = LibrixRoutes.VIDEO_PLAYER,
+            arguments = listOf(
+              navArgument("id") { type = NavType.StringType },
+              navArgument("title") { type = NavType.StringType },
+              navArgument("creator") { type = NavType.StringType; defaultValue = "" },
+              navArgument("file") { type = NavType.StringType },
+              navArgument("local") { type = NavType.StringType; defaultValue = "" },
+              navArgument("thumb") { type = NavType.StringType; defaultValue = "" },
+              navArgument("subs") { type = NavType.StringType; defaultValue = "" }
+            )
+          ) { entry ->
+            val args = entry.arguments!!
+            val subs = args.getString("subs").orEmpty().split("|").filter { it.isNotBlank() }
+            VideoPlayerScreen(
+              identifier = args.getString("id").orEmpty(),
+              itemTitle = args.getString("title").orEmpty(),
+              creator = args.getString("creator").orEmpty(),
+              fileName = args.getString("file").orEmpty(),
+              localFilePath = args.getString("local")?.takeIf { it.isNotBlank() },
+              thumbnailUrl = args.getString("thumb").orEmpty(),
+              subtitleFileNames = subs,
+              defaultSpeed = preferences.defaultPlaybackSpeed,
+              autoResume = preferences.autoResumeMedia,
+              libraryRepository = container.libraryRepository,
+              onBack = { navController.popBackStack() }
+            )
+          }
+
+          composable(
+            route = LibrixRoutes.WAYBACK_WEB,
+            arguments = listOf(
+              navArgument("url") { type = NavType.StringType },
+              navArgument("title") { type = NavType.StringType }
+            )
+          ) { entry ->
+            val args = entry.arguments!!
+            WaybackWebViewScreen(
+              archivedUrl = args.getString("url").orEmpty(),
+              title = args.getString("title").orEmpty(),
+              onBack = { navController.popBackStack() }
+            )
+          }
+
+          composable(
+            route = LibrixRoutes.COLLECTION_DETAIL,
+            arguments = listOf(navArgument("collectionId") { type = NavType.LongType })
+          ) { entry ->
+            val colId = entry.arguments?.getLong("collectionId") ?: 0L
+            CollectionDetailScreen(
+              collectionId = colId,
+              viewModel = libraryVm,
+              onBack = { navController.popBackStack() },
+              onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) }
+            )
+          }
+
+          composable(LibrixRoutes.ACCOUNT) {
+            AccountScreen(
+              viewModel = accountVm,
+              preferences = preferences,
+              onBack = { navController.popBackStack() },
+              onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
+              onOpenBrowserUrl = { url -> openExternalUrl(url) }
+            )
+          }
+
+          composable(LibrixRoutes.BACKUP) {
+            BackupRestoreScreen(
+              viewModel = backupVm,
+              onBack = { navController.popBackStack() }
+            )
+          }
+
+          composable(LibrixRoutes.SETTINGS) {
+            SettingsScreen(
+              viewModel = settingsVm,
+              isSignedIn = account.isSignedIn,
+              onBack = { navController.popBackStack() },
+              onOpenAccount = { navController.navigate(LibrixRoutes.ACCOUNT) },
+              onOpenDownloads = { navController.navigate(LibrixRoutes.DOWNLOADS) },
+              onOpenBackup = { navController.navigate(LibrixRoutes.BACKUP) },
+              onOpenExternalUrl = { url -> openExternalUrl(url) }
+            )
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,171 @@
+package com.example.settings
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.model.AppPreferences
+import com.example.domain.model.ColorPalettePreset
+import com.example.domain.model.ReaderTheme
+import com.example.domain.model.ReadingFontFamily
+import com.example.domain.model.ThemeMode
+import com.example.domain.model.ViewMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.librixDataStore: DataStore<Preferences> by preferencesDataStore(name = "librix_prefs")
+
+class SettingsDataStore(private val context: Context) {
+
+  private object Keys {
+    val THEME_MODE = stringPreferencesKey("theme_mode")
+    val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+    val COLOR_PALETTE = stringPreferencesKey("color_palette")
+    val ACCENT_OVERRIDE = longPreferencesKey("accent_override")
+    val HAS_ACCENT_OVERRIDE = booleanPreferencesKey("has_accent_override")
+    val VIEW_MODE = stringPreferencesKey("view_mode")
+    val CARD_RADIUS = intPreferencesKey("card_radius")
+    val CARD_DENSITY_COMPACT = booleanPreferencesKey("card_density_compact")
+    val ITEM_SPACING = intPreferencesKey("item_spacing")
+    val GRID_COLUMNS = intPreferencesKey("grid_columns")
+    val LARGE_THUMBNAILS = booleanPreferencesKey("large_thumbnails")
+    val UI_TEXT_SCALE = floatPreferencesKey("ui_text_scale")
+    val READER_FONT_SIZE = intPreferencesKey("reader_font_size")
+    val READER_FONT_FAMILY = stringPreferencesKey("reader_font_family")
+    val READER_LINE_SPACING = floatPreferencesKey("reader_line_spacing")
+    val READER_PARAGRAPH_SPACING = intPreferencesKey("reader_paragraph_spacing")
+    val READER_THEME = stringPreferencesKey("reader_theme")
+    val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+    val AUTO_RESUME_MEDIA = booleanPreferencesKey("auto_resume_media")
+    val SLEEP_TIMER_MINUTES = intPreferencesKey("sleep_timer_minutes")
+    val DOWNLOAD_TREE_URI = stringPreferencesKey("download_tree_uri")
+    val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
+    val WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("wifi_only_downloads")
+    val DOWNLOAD_NOTIFICATIONS = booleanPreferencesKey("download_notifications")
+    val AUTO_RETRY_DOWNLOADS = booleanPreferencesKey("auto_retry_downloads")
+    val MANUAL_SYNC_ENABLED = booleanPreferencesKey("manual_sync_enabled")
+    val LAST_SYNC_TIMESTAMP = longPreferencesKey("last_sync_timestamp")
+    val APP_ICON_VARIANT = stringPreferencesKey("app_icon_variant")
+  }
+
+  val preferences: Flow<AppPreferences> = context.librixDataStore.data.map { p ->
+    val hasAccent = p[Keys.HAS_ACCENT_OVERRIDE] ?: false
+    AppPreferences(
+      themeMode = ThemeMode.fromId(p[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.id),
+      dynamicColor = p[Keys.DYNAMIC_COLOR] ?: false,
+      colorPalette = ColorPalettePreset.fromId(p[Keys.COLOR_PALETTE] ?: ColorPalettePreset.ARCHIVAL_NAVY.id),
+      accentOverrideHex = if (hasAccent) p[Keys.ACCENT_OVERRIDE] else null,
+      viewMode = ViewMode.fromId(p[Keys.VIEW_MODE] ?: ViewMode.STANDARD_CARD.id),
+      cardCornerRadiusDp = p[Keys.CARD_RADIUS] ?: 16,
+      cardDensityCompact = p[Keys.CARD_DENSITY_COMPACT] ?: false,
+      itemSpacingDp = p[Keys.ITEM_SPACING] ?: 12,
+      gridColumns = (p[Keys.GRID_COLUMNS] ?: 2).coerceIn(2, 4),
+      largeThumbnails = p[Keys.LARGE_THUMBNAILS] ?: true,
+      uiTextScale = (p[Keys.UI_TEXT_SCALE] ?: 1.0f).coerceIn(0.85f, 1.3f),
+      readerFontSizeSp = (p[Keys.READER_FONT_SIZE] ?: 18).coerceIn(12, 32),
+      readerFontFamily = ReadingFontFamily.fromId(p[Keys.READER_FONT_FAMILY] ?: ReadingFontFamily.SERIF.id),
+      readerLineSpacing = (p[Keys.READER_LINE_SPACING] ?: 1.55f).coerceIn(1.2f, 2.2f),
+      readerParagraphSpacingDp = (p[Keys.READER_PARAGRAPH_SPACING] ?: 12).coerceIn(4, 28),
+      readerTheme = ReaderTheme.fromId(p[Keys.READER_THEME] ?: ReaderTheme.LIGHT.id),
+      defaultPlaybackSpeed = (p[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
+      autoResumeMedia = p[Keys.AUTO_RESUME_MEDIA] ?: true,
+      defaultSleepTimerMinutes = p[Keys.SLEEP_TIMER_MINUTES] ?: 30,
+      downloadTreeUri = p[Keys.DOWNLOAD_TREE_URI],
+      maxConcurrentDownloads = (p[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 4),
+      wifiOnlyDownloads = p[Keys.WIFI_ONLY_DOWNLOADS] ?: false,
+      downloadNotifications = p[Keys.DOWNLOAD_NOTIFICATIONS] ?: true,
+      autoRetryDownloads = p[Keys.AUTO_RETRY_DOWNLOADS] ?: true,
+      manualSyncEnabled = p[Keys.MANUAL_SYNC_ENABLED] ?: false,
+      lastSyncTimestamp = p[Keys.LAST_SYNC_TIMESTAMP] ?: 0L,
+      appIconVariantId = p[Keys.APP_ICON_VARIANT] ?: "indigo"
+    )
+  }
+
+  suspend fun getCurrent(): AppPreferences = preferences.first()
+
+  suspend fun setThemeMode(mode: ThemeMode) = edit { it[Keys.THEME_MODE] = mode.id }
+  suspend fun setDynamicColor(enabled: Boolean) = edit { it[Keys.DYNAMIC_COLOR] = enabled }
+  suspend fun setColorPalette(preset: ColorPalettePreset) = edit {
+    it[Keys.COLOR_PALETTE] = preset.id
+    it[Keys.HAS_ACCENT_OVERRIDE] = false
+  }
+
+  suspend fun setAccentOverride(hex: Long?) = edit {
+    if (hex == null) {
+      it[Keys.HAS_ACCENT_OVERRIDE] = false
+    } else {
+      it[Keys.ACCENT_OVERRIDE] = hex
+      it[Keys.HAS_ACCENT_OVERRIDE] = true
+    }
+  }
+
+  suspend fun setViewMode(mode: ViewMode) = edit { it[Keys.VIEW_MODE] = mode.id }
+  suspend fun setCardCornerRadius(radiusDp: Int) = edit { it[Keys.CARD_RADIUS] = radiusDp.coerceIn(4, 28) }
+  suspend fun setCardDensityCompact(compact: Boolean) = edit { it[Keys.CARD_DENSITY_COMPACT] = compact }
+  suspend fun setItemSpacing(spacingDp: Int) = edit { it[Keys.ITEM_SPACING] = spacingDp.coerceIn(4, 24) }
+  suspend fun setGridColumns(cols: Int) = edit { it[Keys.GRID_COLUMNS] = cols.coerceIn(2, 4) }
+  suspend fun setLargeThumbnails(large: Boolean) = edit { it[Keys.LARGE_THUMBNAILS] = large }
+  suspend fun setUiTextScale(scale: Float) = edit { it[Keys.UI_TEXT_SCALE] = scale.coerceIn(0.85f, 1.3f) }
+  suspend fun setReaderFontSize(sp: Int) = edit { it[Keys.READER_FONT_SIZE] = sp.coerceIn(12, 32) }
+  suspend fun setReaderFontFamily(family: ReadingFontFamily) = edit { it[Keys.READER_FONT_FAMILY] = family.id }
+  suspend fun setReaderLineSpacing(spacing: Float) = edit { it[Keys.READER_LINE_SPACING] = spacing.coerceIn(1.2f, 2.2f) }
+  suspend fun setReaderParagraphSpacing(dp: Int) = edit { it[Keys.READER_PARAGRAPH_SPACING] = dp.coerceIn(4, 28) }
+  suspend fun setReaderTheme(theme: ReaderTheme) = edit { it[Keys.READER_THEME] = theme.id }
+  suspend fun setDefaultPlaybackSpeed(speed: Float) = edit { it[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.5f) }
+  suspend fun setAutoResumeMedia(enabled: Boolean) = edit { it[Keys.AUTO_RESUME_MEDIA] = enabled }
+  suspend fun setDefaultSleepTimer(minutes: Int) = edit { it[Keys.SLEEP_TIMER_MINUTES] = minutes }
+  suspend fun setDownloadTreeUri(uri: String?) = edit {
+    if (uri == null) it.remove(Keys.DOWNLOAD_TREE_URI) else it[Keys.DOWNLOAD_TREE_URI] = uri
+  }
+  suspend fun setMaxConcurrentDownloads(count: Int) = edit { it[Keys.MAX_CONCURRENT_DOWNLOADS] = count.coerceIn(1, 4) }
+  suspend fun setWifiOnlyDownloads(wifiOnly: Boolean) = edit { it[Keys.WIFI_ONLY_DOWNLOADS] = wifiOnly }
+  suspend fun setDownloadNotifications(enabled: Boolean) = edit { it[Keys.DOWNLOAD_NOTIFICATIONS] = enabled }
+  suspend fun setAutoRetryDownloads(enabled: Boolean) = edit { it[Keys.AUTO_RETRY_DOWNLOADS] = enabled }
+  suspend fun setManualSyncEnabled(enabled: Boolean) = edit { it[Keys.MANUAL_SYNC_ENABLED] = enabled }
+  suspend fun setLastSyncTimestamp(ts: Long) = edit { it[Keys.LAST_SYNC_TIMESTAMP] = ts }
+  suspend fun setAppIconVariant(id: String) = edit { it[Keys.APP_ICON_VARIANT] = id }
+
+  suspend fun restoreFromBackup(prefs: AppPreferences) {
+    context.librixDataStore.edit { p ->
+      p[Keys.THEME_MODE] = prefs.themeMode.id
+      p[Keys.DYNAMIC_COLOR] = prefs.dynamicColor
+      p[Keys.COLOR_PALETTE] = prefs.colorPalette.id
+      if (prefs.accentOverrideHex != null) {
+        p[Keys.ACCENT_OVERRIDE] = prefs.accentOverrideHex
+        p[Keys.HAS_ACCENT_OVERRIDE] = true
+      } else {
+        p[Keys.HAS_ACCENT_OVERRIDE] = false
+      }
+      p[Keys.VIEW_MODE] = prefs.viewMode.id
+      p[Keys.CARD_RADIUS] = prefs.cardCornerRadiusDp
+      p[Keys.CARD_DENSITY_COMPACT] = prefs.cardDensityCompact
+      p[Keys.ITEM_SPACING] = prefs.itemSpacingDp
+      p[Keys.GRID_COLUMNS] = prefs.gridColumns
+      p[Keys.LARGE_THUMBNAILS] = prefs.largeThumbnails
+      p[Keys.UI_TEXT_SCALE] = prefs.uiTextScale
+      p[Keys.READER_FONT_SIZE] = prefs.readerFontSizeSp
+      p[Keys.READER_FONT_FAMILY] = prefs.readerFontFamily.id
+      p[Keys.READER_LINE_SPACING] = prefs.readerLineSpacing
+      p[Keys.READER_PARAGRAPH_SPACING] = prefs.readerParagraphSpacingDp
+      p[Keys.READER_THEME] = prefs.readerTheme.id
+      p[Keys.PLAYBACK_SPEED] = prefs.defaultPlaybackSpeed
+      p[Keys.AUTO_RESUME_MEDIA] = prefs.autoResumeMedia
+      p[Keys.SLEEP_TIMER_MINUTES] = prefs.defaultSleepTimerMinutes
+      p[Keys.MAX_CONCURRENT_DOWNLOADS] = prefs.maxConcurrentDownloads
+      p[Keys.WIFI_ONLY_DOWNLOADS] = prefs.wifiOnlyDownloads
+      p[Keys.DOWNLOAD_NOTIFICATIONS] = prefs.downloadNotifications
+      p[Keys.AUTO_RETRY_DOWNLOADS] = prefs.autoRetryDownloads
+    }
+  }
+
+  private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+    context.librixDataStore.edit(block)
+  }
+}

@@ -1,0 +1,476 @@
+package com.example.ui.screens
+
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.domain.model.AppPreferences
+import com.example.domain.model.ArchiveItem
+import com.example.domain.model.MediaTypeFilter
+import com.example.domain.model.SearchFieldScope
+import com.example.domain.model.SortOption
+import com.example.ui.components.ArchiveItemCard
+import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ErrorStateView
+import com.example.ui.components.LoadingStateView
+import com.example.ui.viewmodel.SearchViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SearchScreen(
+  viewModel: SearchViewModel,
+  preferences: AppPreferences,
+  favoriteIds: Set<String>,
+  onBack: () -> Unit,
+  onOpenItem: (String) -> Unit,
+  onToggleFavorite: (ArchiveItem) -> Unit,
+  onShareItem: (ArchiveItem) -> Unit,
+  onOpenOnWeb: (ArchiveItem) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val history by viewModel.searchHistory.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+  var showFiltersSheet by remember { mutableStateOf(false) }
+
+  val voiceIntent = remember {
+    Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+      putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+      putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak search query for Internet Archive")
+    }
+  }
+  val hasVoiceRecognizer = remember {
+    voiceIntent.resolveActivity(context.packageManager) != null
+  }
+  val voiceLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult()
+  ) { result ->
+    if (result.resultCode == Activity.RESULT_OK) {
+      val spoken = result.data
+        ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        ?.firstOrNull()
+      if (!spoken.isNullOrBlank()) {
+        viewModel.executeSearch(spoken)
+      }
+    }
+  }
+
+  Scaffold(
+    modifier = modifier.fillMaxSize(),
+    topBar = {
+      TopAppBar(
+        title = { Text("Search Archive", style = MaterialTheme.typography.titleLarge) },
+        navigationIcon = {
+          IconButton(
+            onClick = onBack,
+            modifier = Modifier.testTag("search_back_btn")
+          ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+          }
+        },
+        actions = {
+          IconButton(
+            onClick = { showFiltersSheet = true },
+            modifier = Modifier.testTag("search_filters_btn")
+          ) {
+            Icon(Icons.Default.FilterList, contentDescription = "Advanced Filters")
+          }
+        }
+      )
+    }
+  ) { innerPadding ->
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(innerPadding)
+    ) {
+      // Search input field
+      OutlinedTextField(
+        value = uiState.filter.query,
+        onValueChange = { viewModel.onQueryChange(it) },
+        placeholder = { Text("Title, creator, subject, or identifier…") },
+        singleLine = true,
+        shape = RoundedCornerShape(16.dp),
+        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+        trailingIcon = {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            if (uiState.filter.query.isNotEmpty()) {
+              IconButton(onClick = { viewModel.onQueryChange("") }) {
+                Icon(Icons.Default.Clear, contentDescription = "Clear query")
+              }
+            }
+            if (hasVoiceRecognizer) {
+              IconButton(onClick = { voiceLauncher.launch(voiceIntent) }) {
+                Icon(Icons.Default.Mic, contentDescription = "Voice search")
+              }
+            }
+          }
+        },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { viewModel.executeSearch() }),
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp)
+          .testTag("search_input_field")
+      )
+
+      Spacer(Modifier.height(8.dp))
+
+      // Scope chips (All, Title, Creator, Subject, Identifier)
+      LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+      ) {
+        items(SearchFieldScope.entries) { scope ->
+          FilterChip(
+            selected = uiState.filter.scope == scope,
+            onClick = { viewModel.setScope(scope) },
+            label = { Text(scope.label) }
+          )
+        }
+      }
+
+      // Live suggestions
+      if (uiState.suggestions.isNotEmpty() && !uiState.isLoading) {
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceContainerLow,
+          shape = RoundedCornerShape(12.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+        ) {
+          Column {
+            uiState.suggestions.forEach { suggestion ->
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable { viewModel.executeSearch(suggestion) }
+                  .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Search,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp),
+                  tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(text = suggestion, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+              }
+            }
+          }
+        }
+      }
+
+      // Sort & MediaType quick bar when results are shown
+      if (uiState.hasSearched) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text(
+            text = "${uiState.totalFound} results",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+          )
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(SortOption.entries) { sort ->
+              FilterChip(
+                selected = uiState.filter.sort == sort,
+                onClick = { viewModel.setSort(sort) },
+                leadingIcon = if (uiState.filter.sort == sort) {
+                  { Icon(Icons.Default.Sort, contentDescription = null, modifier = Modifier.size(14.dp)) }
+                } else null,
+                label = { Text(sort.label) }
+              )
+            }
+          }
+        }
+      }
+
+      // Results / History / States
+      when {
+        uiState.isLoading -> LoadingStateView("Searching Internet Archive…")
+        uiState.errorMessage != null && uiState.results.isEmpty() -> ErrorStateView(
+          message = uiState.errorMessage.orEmpty(),
+          onRetry = { viewModel.executeSearch() }
+        )
+        !uiState.hasSearched -> {
+          LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            if (history.isNotEmpty()) {
+              item {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text("Recent Searches", style = MaterialTheme.typography.titleMedium)
+                  TextButton(onClick = { viewModel.clearHistory() }) {
+                    Text("Clear History")
+                  }
+                }
+              }
+              items(history, key = { it.query }) { entry ->
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.executeSearch(entry.query) }
+                    .padding(vertical = 8.dp),
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+                  Spacer(Modifier.width(12.dp))
+                  Text(
+                    text = entry.query,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f)
+                  )
+                  IconButton(onClick = { viewModel.deleteHistoryQuery(entry.query) }) {
+                    Icon(
+                      imageVector = Icons.Default.DeleteOutline,
+                      contentDescription = "Remove search history item"
+                    )
+                  }
+                }
+              }
+            } else {
+              item {
+                EmptyStateView(
+                  icon = Icons.Default.Search,
+                  title = "Search millions of public items",
+                  subtitle = "Search by title, author, subject, or exact identifier, or tap Filters to narrow by year, language, format, and collection."
+                )
+              }
+            }
+          }
+        }
+        uiState.results.isEmpty() -> {
+          EmptyStateView(
+            icon = Icons.Default.Search,
+            title = "No matching items",
+            subtitle = "Try broader keywords or adjust your active filters.",
+            actionLabel = "Adjust Filters",
+            onAction = { showFiltersSheet = true }
+          )
+        }
+        else -> {
+          val listState = rememberLazyListState()
+          val shouldLoadMore by remember {
+            derivedStateOf {
+              val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+              last >= uiState.results.size - 4
+            }
+          }
+          LaunchedEffect(shouldLoadMore) {
+            if (shouldLoadMore && uiState.canLoadMore) viewModel.loadMore()
+          }
+
+          LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp)
+          ) {
+            items(uiState.results, key = { it.identifier }) { item ->
+              ArchiveItemCard(
+                item = item,
+                isFavorite = item.identifier in favoriteIds,
+                viewMode = preferences.viewMode,
+                preferences = preferences,
+                onClick = { onOpenItem(item.identifier) },
+                onToggleFavorite = { onToggleFavorite(item) },
+                onShare = { onShareItem(item) },
+                onOpenOnWeb = { onOpenOnWeb(item) },
+                modifier = Modifier.fillMaxWidth()
+              )
+            }
+            if (uiState.isLoadingMore) {
+              item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            }
+          }
+        }
+      }
+    }
+
+    if (showFiltersSheet) {
+      ModalBottomSheet(onDismissRequest = { showFiltersSheet = false }) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          Text("Advanced Search Filters", style = MaterialTheme.typography.titleLarge)
+
+          Text("Media Type", style = MaterialTheme.typography.labelLarge)
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(MediaTypeFilter.entries) { mt ->
+              FilterChip(
+                selected = uiState.filter.mediaType == mt,
+                onClick = { viewModel.updateFilter({ it.copy(mediaType = mt) }) },
+                label = { Text(mt.label) }
+              )
+            }
+          }
+
+          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+              value = uiState.filter.yearFrom,
+              onValueChange = { v -> viewModel.updateFilter({ it.copy(yearFrom = v.filter { ch -> ch.isDigit() }.take(4)) }) },
+              label = { Text("Year From") },
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+              value = uiState.filter.yearTo,
+              onValueChange = { v -> viewModel.updateFilter({ it.copy(yearTo = v.filter { ch -> ch.isDigit() }.take(4)) }) },
+              label = { Text("Year To") },
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+          }
+
+          OutlinedTextField(
+            value = uiState.filter.creator,
+            onValueChange = { v -> viewModel.updateFilter({ it.copy(creator = v) }) },
+            label = { Text("Creator / Author") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+
+          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+              value = uiState.filter.language,
+              onValueChange = { v -> viewModel.updateFilter({ it.copy(language = v) }) },
+              label = { Text("Language") },
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+              value = uiState.filter.format,
+              onValueChange = { v -> viewModel.updateFilter({ it.copy(format = v) }) },
+              label = { Text("Format (EPUB, PDF, MP3)") },
+              singleLine = true,
+              modifier = Modifier.weight(1f)
+            )
+          }
+
+          OutlinedTextField(
+            value = uiState.filter.collection,
+            onValueChange = { v -> viewModel.updateFilter({ it.copy(collection = v) }) },
+            label = { Text("Collection ID (e.g. librivoxaudio)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+          )
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Publicly Accessible Only", style = MaterialTheme.typography.titleSmall)
+              Text(
+                "Exclude borrow-restricted or dark items",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+            Switch(
+              checked = uiState.filter.publicOnly,
+              onCheckedChange = { checked -> viewModel.updateFilter({ it.copy(publicOnly = checked) }) }
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+          ) {
+            OutlinedButton(
+              onClick = { viewModel.clearFilters() },
+              modifier = Modifier.weight(1f)
+            ) { Text("Reset") }
+            Button(
+              onClick = {
+                showFiltersSheet = false
+                viewModel.executeSearch()
+              },
+              modifier = Modifier.weight(1f)
+            ) { Text("Apply & Search") }
+          }
+          Spacer(Modifier.height(16.dp))
+        }
+      }
+    }
+  }
+}

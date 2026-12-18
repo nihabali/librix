@@ -1,0 +1,6 @@
+{
+  "name": "Librix",
+  "description": "Native Android Internet Archive client and personal digital library for books, audio, video, software, images, and the Wayback Machine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

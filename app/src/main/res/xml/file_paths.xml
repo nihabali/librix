@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <files-path name="librix_downloads" path="downloads/" />
+    <files-path name="librix_backups" path="backups/" />
+    <cache-path name="librix_cache" path="." />
+    <external-files-path name="librix_ext_downloads" path="downloads/" />
+</paths>
