@@ -47,6 +47,9 @@ object NetworkModule {
   @Volatile
   private var imageClientInstance: OkHttpClient = buildImageClient(ProxyConfig(), null)
 
+  @Volatile
+  private var currentHttpCacheLimitMb: Int = 32
+
   val okHttpClient: OkHttpClient
     get() = apiClientInstance
 
@@ -56,18 +59,48 @@ object NetworkModule {
   val imageOkHttpClient: OkHttpClient
     get() = imageClientInstance
 
-  fun init(context: Context, proxy: ProxyConfig = ProxyConfig()) {
+  fun init(context: Context, proxy: ProxyConfig = ProxyConfig(), httpCacheLimitMb: Int = 32) {
     val dir = File(context.applicationContext.cacheDir, "http_cache")
     if (!dir.exists()) dir.mkdirs()
     cacheDir = dir
+    currentHttpCacheLimitMb = httpCacheLimitMb.coerceIn(8, 256)
     if (httpCache == null) {
-      httpCache = Cache(dir, 24L * 1024L * 1024L) // 24 MB HTTP disk cache
+      httpCache = Cache(dir, currentHttpCacheLimitMb.toLong() * 1024L * 1024L)
     }
-    applyProxy(proxy)
+    applyProxy(proxy, forceRebuild = false)
   }
 
-  fun applyProxy(proxy: ProxyConfig) {
-    if (proxy == currentProxy && httpCache != null) return
+  fun updateCacheLimitMb(context: Context, limitMb: Int) {
+    val clamped = limitMb.coerceIn(8, 256)
+    if (clamped == currentHttpCacheLimitMb && httpCache != null) return
+    currentHttpCacheLimitMb = clamped
+    val dir = cacheDir ?: File(context.applicationContext.cacheDir, "http_cache").also {
+      if (!it.exists()) it.mkdirs()
+      cacheDir = it
+    }
+    runCatching { httpCache?.close() }
+    httpCache = Cache(dir, clamped.toLong() * 1024L * 1024L)
+    applyProxy(currentProxy, forceRebuild = true)
+  }
+
+  fun getHttpCacheSizeBytes(context: Context): Long {
+    val dir = cacheDir ?: File(context.applicationContext.cacheDir, "http_cache")
+    return dirSizeBytes(dir)
+  }
+
+  fun clearHttpCache(context: Context) {
+    runCatching { httpCache?.evictAll() }
+    val dir = cacheDir ?: File(context.applicationContext.cacheDir, "http_cache")
+    runCatching { dir.listFiles()?.forEach { it.deleteRecursively() } }
+  }
+
+  internal fun dirSizeBytes(dir: File): Long {
+    if (!dir.exists()) return 0L
+    return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+  }
+
+  fun applyProxy(proxy: ProxyConfig, forceRebuild: Boolean = false) {
+    if (!forceRebuild && proxy == currentProxy && httpCache != null) return
     currentProxy = proxy
     apiClientInstance = buildApiClient(proxy, httpCache)
     downloadClientInstance = buildDownloadClient(proxy)

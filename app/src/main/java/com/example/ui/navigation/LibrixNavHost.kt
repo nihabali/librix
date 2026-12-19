@@ -460,6 +460,7 @@ fun LibrixAppRoot(
               localFilePath = args.getString("local")?.takeIf { it.isNotBlank() },
               thumbnailUrl = args.getString("thumb").orEmpty(),
               libraryRepository = container.libraryRepository,
+              settingsDataStore = container.settingsDataStore,
               onBack = { navController.popBackStack() }
             )
           }
@@ -491,6 +492,8 @@ fun LibrixAppRoot(
           composable(LibrixRoutes.AUDIO_PLAYER) {
             AudioPlayerScreen(
               mediaController = container.mediaController,
+              libraryRepository = container.libraryRepository,
+              dynamicArtworkColors = preferences.dynamicArtworkColors,
               onBack = { navController.popBackStack() }
             )
           }
@@ -520,6 +523,7 @@ fun LibrixAppRoot(
               defaultSpeed = preferences.defaultPlaybackSpeed,
               autoResume = preferences.autoResumeMedia,
               libraryRepository = container.libraryRepository,
+              onPauseBackgroundAudio = { container.mediaController.pause() },
               onBack = { navController.popBackStack() }
             )
           }

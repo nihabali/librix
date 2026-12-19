@@ -1,5 +1,7 @@
 package com.example.domain.model
 
+import androidx.compose.runtime.Immutable
+
 enum class MediaTypeFilter(
   val id: String,
   val label: String,
@@ -60,6 +62,7 @@ enum class SearchFieldScope(val id: String, val label: String) {
   IDENTIFIER("identifier", "Identifier")
 }
 
+@Immutable
 data class SearchFilter(
   val query: String = "",
   val scope: SearchFieldScope = SearchFieldScope.ALL,
@@ -74,6 +77,7 @@ data class SearchFilter(
   val sort: SortOption = SortOption.RELEVANCE
 )
 
+@Immutable
 data class ArchiveItem(
   val identifier: String,
   val title: String,
@@ -90,6 +94,7 @@ data class ArchiveItem(
   val isRestricted: Boolean = false
 )
 
+@Immutable
 data class ArchiveFile(
   val name: String,
   val format: String,
@@ -139,6 +144,7 @@ data class ArchiveFile(
     get() = isPdf || isEpub || isAudio || isVideo || isImage
 }
 
+@Immutable
 data class ItemMetadata(
   val identifier: String,
   val title: String,

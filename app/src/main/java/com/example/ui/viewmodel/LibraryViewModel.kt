@@ -110,6 +110,9 @@ class LibraryViewModel(
   fun cancelDownload(id: String) = viewModelScope.launch { downloadManager.cancelDownload(id) }
   fun retryDownload(id: String) = viewModelScope.launch { downloadManager.retryDownload(id) }
   fun deleteDownload(id: String) = viewModelScope.launch { downloadManager.deleteDownload(id) }
+  fun pauseAllDownloads() = viewModelScope.launch { downloadManager.pauseAllActive(activeDownloads.value) }
+  fun resumeAllDownloads() = viewModelScope.launch { downloadManager.resumeAllPaused(activeDownloads.value) }
+  fun retryAllFailedDownloads() = viewModelScope.launch { downloadManager.retryAllFailed(activeDownloads.value) }
   fun openDownloadExternally(task: DownloadTaskEntity) = downloadManager.openExternalFile(task)
   fun shareDownloadFile(task: DownloadTaskEntity) = downloadManager.shareDownloadFile(task)
 }

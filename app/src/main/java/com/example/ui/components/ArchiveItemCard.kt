@@ -141,10 +141,8 @@ fun ArchiveItemCard(
     onClick = onClick,
     shape = RoundedCornerShape(corner),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    modifier = modifier
-      .pressScale()
-      .testTag("archive_item_${item.identifier}")
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    modifier = modifier.testTag("archive_item_${item.identifier}")
   ) {
     when (viewMode) {
       ViewMode.LIST, ViewMode.COMPACT_CARD -> {
@@ -434,9 +432,9 @@ fun ArchiveThumbnail(
     if (url.isNotBlank()) {
       ImageRequest.Builder(context)
         .data(url)
-        .size(360)
+        .size(240)
         .precision(Precision.INEXACT)
-        .crossfade(120)
+        .crossfade(80)
         .build()
     } else null
   }
@@ -985,8 +983,8 @@ fun MiniAudioPlayerBar(
   )
 
   Surface(
-    tonalElevation = 8.dp,
-    shadowElevation = 10.dp,
+    tonalElevation = 6.dp,
+    shadowElevation = 6.dp,
     shape = RoundedCornerShape(20.dp),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
     color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),

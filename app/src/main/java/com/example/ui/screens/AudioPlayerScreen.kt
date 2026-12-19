@@ -23,9 +23,13 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -58,9 +62,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,31 +82,66 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
+import com.example.core.ArtworkColorExtractor
 import com.example.core.FormatUtils
 import com.example.media.MediaPlaybackController
+import com.example.repository.LibraryRepository
+import com.example.ui.components.AddTimestampBookmarkDialog
 import com.example.ui.components.ArchiveThumbnail
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.TimestampBookmarksSheet
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AudioPlayerScreen(
   mediaController: MediaPlaybackController,
+  libraryRepository: LibraryRepository? = null,
+  dynamicArtworkColors: Boolean = true,
   onBack: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val state by mediaController.state.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   var showSpeedDialog by remember { mutableStateOf(false) }
   var showSleepDialog by remember { mutableStateOf(false) }
   var showQueueSheet by remember { mutableStateOf(false) }
+  var showAddBookmarkDialog by remember { mutableStateOf(false) }
+  var showBookmarksSheet by remember { mutableStateOf(false) }
 
-  val primaryTint = MaterialTheme.colorScheme.primary
+  val itemBookmarksFlow = remember(libraryRepository, state.identifier) {
+    if (libraryRepository != null && state.identifier.isNotBlank()) {
+      libraryRepository.observeBookmarksForItem(state.identifier)
+    } else null
+  }
+  val allItemBookmarks = itemBookmarksFlow?.collectAsStateWithLifecycle(initialValue = emptyList())?.value ?: emptyList()
+  val trackBookmarks = remember(allItemBookmarks, state.fileName) {
+    allItemBookmarks.filter { it.fileName == state.fileName }.sortedBy { it.scrollOffset }
+  }
+
+  val fallbackPrimary = MaterialTheme.colorScheme.primary
+  var artworkAccent by remember(state.thumbnailUrl) { mutableStateOf<Color?>(null) }
+  LaunchedEffect(state.thumbnailUrl, dynamicArtworkColors) {
+    artworkAccent = if (dynamicArtworkColors && state.thumbnailUrl.isNotBlank()) {
+      ArtworkColorExtractor.extractAccent(context, state.thumbnailUrl)
+    } else {
+      null
+    }
+  }
+  val targetAccent = if (dynamicArtworkColors && artworkAccent != null) artworkAccent!! else fallbackPrimary
+  val accentColor by animateColorAsState(
+    targetValue = targetAccent,
+    animationSpec = tween(durationMillis = 480),
+    label = "audio_artwork_accent"
+  )
+
   val bgBase = MaterialTheme.colorScheme.background
-  val ambientBrush = remember(primaryTint, bgBase) {
+  val ambientBrush = remember(accentColor, bgBase) {
     Brush.verticalGradient(
       colors = listOf(
-        primaryTint.copy(alpha = 0.22f),
-        bgBase,
+        accentColor.copy(alpha = 0.28f),
+        accentColor.copy(alpha = 0.08f),
         bgBase
       )
     )
@@ -136,6 +177,18 @@ fun AudioPlayerScreen(
           }
         },
         actions = {
+          if (libraryRepository != null && state.hasActiveMedia) {
+            IconButton(
+              onClick = { showAddBookmarkDialog = true },
+              modifier = Modifier.testTag("audio_add_bookmark_btn")
+            ) {
+              Icon(
+                imageVector = Icons.Default.BookmarkAdd,
+                contentDescription = "Bookmark current timestamp",
+                tint = accentColor
+              )
+            }
+          }
           IconButton(
             onClick = {
               val url = FormatUtils.detailsUrlFor(state.identifier)
@@ -246,8 +299,9 @@ fun AudioPlayerScreen(
             onValueChange = { mediaController.seekTo(it.toLong()) },
             valueRange = 0f..duration.toFloat(),
             colors = SliderDefaults.colors(
-              thumbColor = MaterialTheme.colorScheme.primary,
-              activeTrackColor = MaterialTheme.colorScheme.primary
+              thumbColor = accentColor,
+              activeTrackColor = accentColor,
+              inactiveTrackColor = accentColor.copy(alpha = 0.22f)
             )
           )
           Row(
@@ -295,8 +349,8 @@ fun AudioPlayerScreen(
             onClick = { mediaController.togglePlayPause() },
             shape = CircleShape,
             colors = IconButtonDefaults.filledIconButtonColors(
-              containerColor = MaterialTheme.colorScheme.primary,
-              contentColor = MaterialTheme.colorScheme.onPrimary
+              containerColor = accentColor,
+              contentColor = Color.White
             ),
             modifier = Modifier.size(72.dp).testTag("audio_play_pause_btn")
           ) {
@@ -343,8 +397,20 @@ fun AudioPlayerScreen(
               Icon(
                 imageVector = Icons.Default.Bedtime,
                 contentDescription = "Sleep timer",
-                tint = if (state.sleepTimerRemainingSec != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                tint = if (state.sleepTimerRemainingSec != null) accentColor else MaterialTheme.colorScheme.onSurface
               )
+            }
+            if (libraryRepository != null) {
+              IconButton(
+                onClick = { showBookmarksSheet = true },
+                modifier = Modifier.testTag("audio_bookmarks_btn")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Bookmark,
+                  contentDescription = "Timestamp bookmarks (${trackBookmarks.size})",
+                  tint = if (trackBookmarks.isNotEmpty()) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+              }
             }
             IconButton(
               onClick = {
@@ -366,7 +432,7 @@ fun AudioPlayerScreen(
               Icon(
                 imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                 contentDescription = "View playlist queue (${state.playlist.size})",
-                tint = if (state.playlist.size > 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                tint = if (state.playlist.size > 1) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
               )
             }
             IconButton(onClick = { mediaController.seekTo(state.positionMs + 10_000L) }) {
@@ -500,6 +566,42 @@ fun AudioPlayerScreen(
           }
         },
         confirmButton = { TextButton(onClick = { showSleepDialog = false }) { Text("Close") } }
+      )
+    }
+
+    if (showAddBookmarkDialog && libraryRepository != null) {
+      val savedPos = state.positionMs
+      AddTimestampBookmarkDialog(
+        positionMs = savedPos,
+        onDismiss = { showAddBookmarkDialog = false },
+        onSave = { note ->
+          scope.launch {
+            libraryRepository.addBookmark(
+              identifier = state.identifier,
+              itemTitle = state.itemTitle,
+              fileName = state.fileName,
+              positionLabel = FormatUtils.formatDurationMs(savedPos),
+              pageOrChapter = state.currentIndex,
+              scrollOffset = savedPos.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+              note = note
+            )
+          }
+          showAddBookmarkDialog = false
+        }
+      )
+    }
+
+    if (showBookmarksSheet && libraryRepository != null) {
+      TimestampBookmarksSheet(
+        bookmarks = trackBookmarks,
+        currentPositionMs = state.positionMs,
+        onDismiss = { showBookmarksSheet = false },
+        onAddNew = {
+          showBookmarksSheet = false
+          showAddBookmarkDialog = true
+        },
+        onSeekTo = { ms -> mediaController.seekTo(ms) },
+        onDelete = { id -> scope.launch { libraryRepository.deleteBookmark(id) } }
       )
     }
   }

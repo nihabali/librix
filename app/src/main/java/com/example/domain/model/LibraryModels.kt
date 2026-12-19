@@ -190,5 +190,11 @@ data class AppPreferences(
   val autoStartPromptShown: Boolean = false,
   val manualSyncEnabled: Boolean = false,
   val lastSyncTimestamp: Long = 0L,
-  val appIconVariantId: String = "indigo"
+  val appIconVariantId: String = "indigo",
+  val dynamicArtworkColors: Boolean = true,
+  val imageCacheLimitMb: Int = 150,
+  val httpCacheLimitMb: Int = 32,
+  val autoCheckUpdates: Boolean = false,
+  val skippedUpdateTag: String = "",
+  val readerHighlightsJson: String = "{}"
 )

@@ -69,6 +69,12 @@ class SettingsDataStore(private val context: Context) {
     val MANUAL_SYNC_ENABLED = booleanPreferencesKey("manual_sync_enabled")
     val LAST_SYNC_TIMESTAMP = longPreferencesKey("last_sync_timestamp")
     val APP_ICON_VARIANT = stringPreferencesKey("app_icon_variant")
+    val DYNAMIC_ARTWORK_COLORS = booleanPreferencesKey("dynamic_artwork_colors")
+    val IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")
+    val HTTP_CACHE_LIMIT_MB = intPreferencesKey("http_cache_limit_mb")
+    val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+    val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
+    val READER_HIGHLIGHTS_JSON = stringPreferencesKey("reader_highlights_json")
   }
 
   val preferences: Flow<AppPreferences> = context.librixDataStore.data.map { p ->
@@ -115,7 +121,13 @@ class SettingsDataStore(private val context: Context) {
       autoStartPromptShown = p[Keys.AUTO_START_PROMPT_SHOWN] ?: false,
       manualSyncEnabled = p[Keys.MANUAL_SYNC_ENABLED] ?: false,
       lastSyncTimestamp = p[Keys.LAST_SYNC_TIMESTAMP] ?: 0L,
-      appIconVariantId = p[Keys.APP_ICON_VARIANT] ?: "indigo"
+      appIconVariantId = p[Keys.APP_ICON_VARIANT] ?: "indigo",
+      dynamicArtworkColors = p[Keys.DYNAMIC_ARTWORK_COLORS] ?: true,
+      imageCacheLimitMb = (p[Keys.IMAGE_CACHE_LIMIT_MB] ?: 150).coerceIn(32, 1024),
+      httpCacheLimitMb = (p[Keys.HTTP_CACHE_LIMIT_MB] ?: 32).coerceIn(8, 256),
+      autoCheckUpdates = p[Keys.AUTO_CHECK_UPDATES] ?: false,
+      skippedUpdateTag = p[Keys.SKIPPED_UPDATE_TAG] ?: "",
+      readerHighlightsJson = p[Keys.READER_HIGHLIGHTS_JSON] ?: "{}"
     )
   }
 
@@ -212,6 +224,12 @@ class SettingsDataStore(private val context: Context) {
   suspend fun setManualSyncEnabled(enabled: Boolean) = edit { it[Keys.MANUAL_SYNC_ENABLED] = enabled }
   suspend fun setLastSyncTimestamp(ts: Long) = edit { it[Keys.LAST_SYNC_TIMESTAMP] = ts }
   suspend fun setAppIconVariant(id: String) = edit { it[Keys.APP_ICON_VARIANT] = id }
+  suspend fun setDynamicArtworkColors(enabled: Boolean) = edit { it[Keys.DYNAMIC_ARTWORK_COLORS] = enabled }
+  suspend fun setImageCacheLimitMb(mb: Int) = edit { it[Keys.IMAGE_CACHE_LIMIT_MB] = mb.coerceIn(32, 1024) }
+  suspend fun setHttpCacheLimitMb(mb: Int) = edit { it[Keys.HTTP_CACHE_LIMIT_MB] = mb.coerceIn(8, 256) }
+  suspend fun setAutoCheckUpdates(enabled: Boolean) = edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+  suspend fun setSkippedUpdateTag(tag: String) = edit { it[Keys.SKIPPED_UPDATE_TAG] = tag }
+  suspend fun setReaderHighlightsJson(json: String) = edit { it[Keys.READER_HIGHLIGHTS_JSON] = json }
 
   suspend fun restoreFromBackup(prefs: AppPreferences) {
     context.librixDataStore.edit { p ->
@@ -261,6 +279,11 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.PROXY_PORT] = prefs.proxyPort
       p[Keys.PROXY_USERNAME] = prefs.proxyUsername
       p[Keys.PROXY_PASSWORD] = prefs.proxyPassword
+      p[Keys.DYNAMIC_ARTWORK_COLORS] = prefs.dynamicArtworkColors
+      p[Keys.IMAGE_CACHE_LIMIT_MB] = prefs.imageCacheLimitMb
+      p[Keys.HTTP_CACHE_LIMIT_MB] = prefs.httpCacheLimitMb
+      p[Keys.AUTO_CHECK_UPDATES] = prefs.autoCheckUpdates
+      p[Keys.READER_HIGHLIGHTS_JSON] = prefs.readerHighlightsJson
     }
   }
 

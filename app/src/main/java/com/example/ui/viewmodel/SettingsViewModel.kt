@@ -29,6 +29,8 @@ import kotlinx.coroutines.withContext
 
 data class StorageStats(
   val cacheBytes: Long = 0L,
+  val imageCacheBytes: Long = 0L,
+  val httpCacheBytes: Long = 0L,
   val offlineDownloadsBytes: Long = 0L,
   val databaseBytes: Long = 0L
 )
@@ -55,11 +57,14 @@ class SettingsViewModel(
   fun refreshStorageStats() {
     viewModelScope.launch {
       val stats = withContext(Dispatchers.IO) {
+        val app = context.applicationContext as? com.example.LibrixApplication
+        val imgBytes = app?.getImageCacheSizeBytes() ?: folderSize(File(context.cacheDir, "image_cache"))
+        val httpBytes = app?.getHttpCacheSizeBytes() ?: folderSize(File(context.cacheDir, "http_cache"))
         val cacheSize = folderSize(context.cacheDir)
         val dlSize = folderSize(File(context.filesDir, "downloads"))
         val dbFile = context.getDatabasePath("librix_library.db")
         val dbSize = if (dbFile.exists()) dbFile.length() else 0L
-        StorageStats(cacheSize, dlSize, dbSize)
+        StorageStats(cacheSize, imgBytes, httpBytes, dlSize, dbSize)
       }
       _storageStats.value = stats
     }
@@ -67,10 +72,13 @@ class SettingsViewModel(
 
   fun clearCache() {
     viewModelScope.launch(Dispatchers.IO) {
-      context.cacheDir.deleteRecursively()
-      context.cacheDir.mkdirs()
+      val app = context.applicationContext as? com.example.LibrixApplication
+      app?.clearAllCaches()
+      context.cacheDir.listFiles()?.forEach { f ->
+        if (f.name != "updates") f.deleteRecursively()
+      }
       refreshStorageStats()
-      _feedback.value = "Cache cleared."
+      _feedback.value = "All thumbnail & HTTP caches cleared."
     }
   }
 
@@ -119,6 +127,18 @@ class SettingsViewModel(
   fun setDownloadMaxRetries(retries: Int) = viewModelScope.launch { settingsDataStore.setDownloadMaxRetries(retries) }
   fun setDownloadRetryDelaySec(sec: Int) = viewModelScope.launch { settingsDataStore.setDownloadRetryDelaySec(sec) }
   fun setManualSyncEnabled(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setManualSyncEnabled(enabled) }
+  fun setDynamicArtworkColors(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setDynamicArtworkColors(enabled) }
+  fun setImageCacheLimitMb(mb: Int) = viewModelScope.launch {
+    settingsDataStore.setImageCacheLimitMb(mb)
+    _feedback.value = "Thumbnail cache limit set to $mb MB."
+  }
+  fun setHttpCacheLimitMb(mb: Int) = viewModelScope.launch {
+    settingsDataStore.setHttpCacheLimitMb(mb)
+    NetworkModule.updateCacheLimitMb(context, mb)
+    _feedback.value = "HTTP / background cache limit set to $mb MB."
+  }
+  fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setAutoCheckUpdates(enabled) }
+  fun setSkippedUpdateTag(tag: String) = viewModelScope.launch { settingsDataStore.setSkippedUpdateTag(tag) }
 
   fun saveProxySettings(
     mode: ProxyMode,

@@ -38,8 +38,10 @@ import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -80,7 +82,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
+import androidx.compose.runtime.rememberCoroutineScope
 import com.example.core.AppIconVariant
+import com.example.core.AppUpdateChecker
+import com.example.core.AppUpdateInfo
 import com.example.core.BackgroundPermissionsHelper
 import com.example.core.ExternalLinksConfig
 import com.example.domain.model.ColorPalettePreset
@@ -88,9 +93,12 @@ import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReadingFontFamily
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ViewMode
+import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.ArchiveLinksSheet
 import com.example.ui.components.CustomPaletteDialog
 import com.example.ui.theme.AccentColorOptions
 import com.example.ui.viewmodel.SettingsViewModel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,7 +115,11 @@ fun SettingsScreen(
   val feedback by viewModel.feedback.collectAsStateWithLifecycle()
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
+  val scope = rememberCoroutineScope()
   var showCustomPaletteDialog by remember { mutableStateOf(false) }
+  var showArchiveLinks by remember { mutableStateOf(false) }
+  var isCheckingUpdate by remember { mutableStateOf(false) }
+  var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
 
   // Editable proxy form state synced when stored preferences change
   var proxyMode by remember(prefs.proxyMode) { mutableStateOf(prefs.proxyMode) }
@@ -624,6 +636,13 @@ fun SettingsScreen(
             checked = prefs.autoResumeMedia,
             onCheckedChange = { viewModel.setAutoResumeMedia(it) }
           )
+          SettingSwitchRow(
+            title = "Dynamic Artwork Colors",
+            subtitle = "Match player accent & gradient to album artwork",
+            checked = prefs.dynamicArtworkColors,
+            onCheckedChange = { viewModel.setDynamicArtworkColors(it) },
+            switchTestTag = "dynamic_artwork_colors_switch"
+          )
           Text("Default Sleep Timer: ${prefs.defaultSleepTimerMinutes} min", style = MaterialTheme.typography.labelLarge)
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(listOf(15, 30, 45, 60)) { min ->
@@ -641,19 +660,44 @@ fun SettingsScreen(
       item {
         SettingsSectionCard(title = "Privacy & Storage") {
           Text(
-            "Cache: ${viewModel.formatBytes(stats.cacheBytes)} • Offline: ${viewModel.formatBytes(stats.offlineDownloadsBytes)} • DB: ${viewModel.formatBytes(stats.databaseBytes)}",
+            "Thumbnails: ${viewModel.formatBytes(stats.imageCacheBytes)} / ${prefs.imageCacheLimitMb} MB • HTTP: ${viewModel.formatBytes(stats.httpCacheBytes)} / ${prefs.httpCacheLimitMb} MB",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
+          Text(
+            "Offline Downloads: ${viewModel.formatBytes(stats.offlineDownloadsBytes)} • DB: ${viewModel.formatBytes(stats.databaseBytes)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          Text("Thumbnail Cache Limit", style = MaterialTheme.typography.labelLarge)
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf(50, 100, 150, 250, 500)) { mb ->
+              FilterChip(
+                selected = prefs.imageCacheLimitMb == mb,
+                onClick = { viewModel.setImageCacheLimitMb(mb) },
+                label = { Text("${mb} MB", maxLines = 1, softWrap = false) }
+              )
+            }
+          }
+          Text("HTTP / Background Cache Limit", style = MaterialTheme.typography.labelLarge)
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf(16, 32, 64, 128)) { mb ->
+              FilterChip(
+                selected = prefs.httpCacheLimitMb == mb,
+                onClick = { viewModel.setHttpCacheLimitMb(mb) },
+                label = { Text("${mb} MB", maxLines = 1, softWrap = false) }
+              )
+            }
+          }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
               onClick = { viewModel.clearCache() },
               contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-              modifier = Modifier.weight(1f)
+              modifier = Modifier.weight(1f).testTag("clear_all_caches_btn")
             ) {
               Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(Modifier.width(4.dp))
-              Text("Clear Cache", maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text("Clear Caches", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
               onClick = { viewModel.clearSearchHistory() },
@@ -665,6 +709,48 @@ fun SettingsScreen(
           }
           OutlinedButton(onClick = onOpenBackup, modifier = Modifier.fillMaxWidth()) {
             Text("Backup & Restore Library", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+      }
+
+      // H2. Updates (permission ONLY requested when user enables toggle!)
+      item {
+        SettingsSectionCard(title = "App Updates") {
+          SettingSwitchRow(
+            title = "Allow Background Update Check",
+            subtitle = "Check GitHub Releases & notify when a newer version is out",
+            checked = prefs.autoCheckUpdates,
+            onCheckedChange = { enabled ->
+              viewModel.setAutoCheckUpdates(enabled)
+              if (enabled && !AppUpdateChecker.canRequestInstalls(context)) {
+                AppUpdateChecker.openInstallPermissionSettings(context)
+              }
+            },
+            switchTestTag = "auto_check_updates_switch"
+          )
+          OutlinedButton(
+            enabled = !isCheckingUpdate,
+            onClick = {
+              isCheckingUpdate = true
+              scope.launch {
+                val res = AppUpdateChecker.checkLatestRelease()
+                isCheckingUpdate = false
+                res.onSuccess { info ->
+                  if (info != null) {
+                    availableUpdate = info
+                  } else {
+                    snackbarHostState.showSnackbar("You are on the latest version (v${BuildConfig.VERSION_NAME}).")
+                  }
+                }.onFailure { err ->
+                  snackbarHostState.showSnackbar(err.message ?: "Could not check for updates right now.")
+                }
+              }
+            },
+            modifier = Modifier.fillMaxWidth().testTag("check_updates_now_btn")
+          ) {
+            Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(if (isCheckingUpdate) "Checking…" else "Check for Updates Now", maxLines = 1, softWrap = false)
           }
         }
       }
@@ -719,6 +805,14 @@ fun SettingsScreen(
             }
           }
           HorizontalDivider()
+          OutlinedButton(
+            onClick = { showArchiveLinks = true },
+            modifier = Modifier.fillMaxWidth().testTag("settings_archive_links_btn")
+          ) {
+            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Support Internet Archive & Links", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(
               onClick = { onOpenExternalUrl(ExternalLinksConfig.INTERNET_ARCHIVE_ABOUT) },
@@ -747,6 +841,17 @@ fun SettingsScreen(
         showCustomPaletteDialog = false
         viewModel.setCustomPalette(primary, secondary)
       }
+    )
+  }
+
+  if (showArchiveLinks) {
+    ArchiveLinksSheet(onDismiss = { showArchiveLinks = false })
+  }
+
+  availableUpdate?.let { info ->
+    AppUpdateDialog(
+      info = info,
+      onDismiss = { availableUpdate = null }
     )
   }
 }

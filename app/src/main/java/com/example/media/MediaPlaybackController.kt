@@ -199,6 +199,14 @@ class MediaPlaybackController(
     }
   }
 
+  fun pause() {
+    val mc = controller ?: return
+    if (mc.isPlaying) {
+      mc.pause()
+      persistProgress()
+    }
+  }
+
   fun seekTo(positionMs: Long) {
     val mc = controller ?: return
     mc.seekTo(positionMs.coerceAtLeast(0L))

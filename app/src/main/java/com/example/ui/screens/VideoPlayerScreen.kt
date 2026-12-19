@@ -1,12 +1,15 @@
 package com.example.ui.screens
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
+import android.util.Rational
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -45,6 +48,8 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.BrightnessLow
 import androidx.compose.material.icons.filled.ClosedCaption
@@ -53,9 +58,11 @@ import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -63,6 +70,7 @@ import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -104,6 +112,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextAlign
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -115,6 +127,9 @@ import androidx.media3.ui.PlayerView
 import com.example.core.FormatUtils
 import com.example.database.ListeningProgressEntity
 import com.example.repository.LibraryRepository
+import com.example.ui.components.AddTimestampBookmarkDialog
+import com.example.ui.components.ArchiveThumbnail
+import com.example.ui.components.TimestampBookmarksSheet
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -142,6 +157,7 @@ fun VideoPlayerScreen(
   defaultSpeed: Float,
   autoResume: Boolean,
   libraryRepository: LibraryRepository,
+  onPauseBackgroundAudio: () -> Unit = {},
   onBack: () -> Unit,
   modifier: Modifier = Modifier
 ) {
@@ -168,6 +184,15 @@ fun VideoPlayerScreen(
   var subtitlesEnabled by remember { mutableStateOf(subtitleFileNames.isNotEmpty()) }
   var isMuted by remember { mutableStateOf(false) }
   var isLooping by remember { mutableStateOf(false) }
+  var audioOnlyMode by remember { mutableStateOf(false) }
+  var showAddBookmarkDialog by remember { mutableStateOf(false) }
+  var showBookmarksSheet by remember { mutableStateOf(false) }
+
+  val itemBookmarks by libraryRepository.observeBookmarksForItem(identifier)
+    .collectAsStateWithLifecycle(initialValue = emptyList())
+  val videoBookmarks = remember(itemBookmarks, fileName) {
+    itemBookmarks.filter { it.fileName == fileName }.sortedBy { it.scrollOffset }
+  }
 
   // Live playback state (with seek convergence guard to stop jumping back/forth)
   var isPlaying by remember { mutableStateOf(true) }
@@ -210,7 +235,13 @@ fun VideoPlayerScreen(
   }
 
   val player = remember {
-    ExoPlayer.Builder(context).build()
+    val audioAttrs = AudioAttributes.Builder()
+      .setUsage(C.USAGE_MEDIA)
+      .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+      .build()
+    ExoPlayer.Builder(context)
+      .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
+      .build()
   }
 
   fun commitSeek(targetMs: Long) {
@@ -261,6 +292,7 @@ fun VideoPlayerScreen(
       .setSubtitleConfigurations(subtitleConfigs)
       .build()
 
+    onPauseBackgroundAudio()
     player.setMediaItem(item, savedPos)
     player.setPlaybackSpeed(speed)
     player.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
@@ -539,6 +571,52 @@ fun VideoPlayerScreen(
       modifier = Modifier.fillMaxSize()
     )
 
+    // Audio-Only mode overlay (keeps audio playing without video distraction)
+    if (audioOnlyMode) {
+      Box(
+        modifier = Modifier
+          .fillMaxSize()
+          .background(
+            Brush.verticalGradient(
+              listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                Color(0xFF0E1014),
+                Color.Black
+              )
+            )
+          ),
+        contentAlignment = Alignment.Center
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+          modifier = Modifier.padding(horizontal = 32.dp)
+        ) {
+          ArchiveThumbnail(
+            url = thumbnailUrl,
+            mediaType = "audio",
+            contentDescription = itemTitle,
+            modifier = Modifier
+              .size(190.dp)
+              .clip(RoundedCornerShape(24.dp))
+          )
+          Text(
+            text = "Audio-Only Mode",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary
+          )
+          Text(
+            text = itemTitle,
+            style = MaterialTheme.typography.titleMedium,
+            color = Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+          )
+        }
+      }
+    }
+
     // Always-visible subtle buffering spinner when controls are hidden
     if (isBuffering && !controlsVisible) {
       CircularProgressIndicator(
@@ -756,6 +834,22 @@ fun VideoPlayerScreen(
                 )
               }
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
+              IconButton(
+                onClick = {
+                  runCatching {
+                    val params = PictureInPictureParams.Builder()
+                      .setAspectRatio(Rational(16, 9))
+                      .build()
+                    controlsVisible = false
+                    activity.enterPictureInPictureMode(params)
+                  }
+                },
+                modifier = Modifier.testTag("video_pip_btn")
+              ) {
+                Icon(Icons.Default.PictureInPictureAlt, contentDescription = "Picture-in-Picture", tint = Color.White, modifier = Modifier.size(21.dp))
+              }
+            }
             IconButton(
               onClick = {
                 val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -835,7 +929,12 @@ fun VideoPlayerScreen(
 
           Surface(
             onClick = {
-              if (player.isPlaying) player.pause() else player.play()
+              if (player.isPlaying) {
+                player.pause()
+              } else {
+                onPauseBackgroundAudio()
+                player.play()
+              }
               interactionTick++
             },
             color = Color.Black.copy(alpha = 0.58f),
@@ -987,6 +1086,27 @@ fun VideoPlayerScreen(
                 }
               )
               PlayerControlChip(
+                icon = if (audioOnlyMode) Icons.Default.Videocam else Icons.Default.Headphones,
+                label = if (audioOnlyMode) "Video" else "Audio",
+                active = audioOnlyMode,
+                contentDescription = if (audioOnlyMode) "Show video" else "Audio-only mode",
+                onClick = {
+                  audioOnlyMode = !audioOnlyMode
+                  interactionTick++
+                }
+              )
+              PlayerControlChip(
+                icon = if (videoBookmarks.isNotEmpty()) Icons.Default.Bookmark else Icons.Default.BookmarkAdd,
+                label = if (videoBookmarks.isNotEmpty()) "${videoBookmarks.size}" else "Mark",
+                active = videoBookmarks.isNotEmpty(),
+                contentDescription = "Timestamp bookmarks",
+                onClick = {
+                  if (videoBookmarks.isEmpty()) showAddBookmarkDialog = true
+                  else showBookmarksSheet = true
+                  interactionTick++
+                }
+              )
+              PlayerControlChip(
                 icon = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
                 label = if (fullscreen) "Exit" else "Full",
                 active = fullscreen,
@@ -1029,6 +1149,42 @@ fun VideoPlayerScreen(
         confirmButton = {
           TextButton(onClick = { showSpeedDialog = false }) { Text("Close") }
         }
+      )
+    }
+
+    if (showAddBookmarkDialog) {
+      val savedPos = positionMs
+      AddTimestampBookmarkDialog(
+        positionMs = savedPos,
+        onDismiss = { showAddBookmarkDialog = false },
+        onSave = { note ->
+          scope.launch {
+            libraryRepository.addBookmark(
+              identifier = identifier,
+              itemTitle = itemTitle,
+              fileName = fileName,
+              positionLabel = FormatUtils.formatDurationMs(savedPos),
+              pageOrChapter = 0,
+              scrollOffset = savedPos.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+              note = note
+            )
+          }
+          showAddBookmarkDialog = false
+        }
+      )
+    }
+
+    if (showBookmarksSheet) {
+      TimestampBookmarksSheet(
+        bookmarks = videoBookmarks,
+        currentPositionMs = positionMs,
+        onDismiss = { showBookmarksSheet = false },
+        onAddNew = {
+          showBookmarksSheet = false
+          showAddBookmarkDialog = true
+        },
+        onSeekTo = { ms -> commitSeek(ms) },
+        onDelete = { id -> scope.launch { libraryRepository.deleteBookmark(id) } }
       )
     }
   }

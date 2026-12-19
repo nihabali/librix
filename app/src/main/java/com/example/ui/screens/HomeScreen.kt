@@ -39,6 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
@@ -76,10 +77,10 @@ import com.example.domain.model.MediaTypeFilter
 import com.example.domain.model.ViewMode
 import com.example.repository.HomeFeedData
 import com.example.ui.components.ArchiveItemCard
+import com.example.ui.components.ArchiveLinksSheet
 import com.example.ui.components.ArchiveThumbnail
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.LoadingStateView
-import com.example.ui.components.pressScale
 import com.example.ui.viewmodel.HomeViewModel
 
 @Composable
@@ -121,14 +122,7 @@ fun HomeScreen(
     }
   }
 
-  // Smooth rotation while refreshing
-  val refreshSpin = rememberInfiniteTransition(label = "home_refresh")
-  val spinAngle by refreshSpin.animateFloat(
-    initialValue = 0f,
-    targetValue = 360f,
-    animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-    label = "spin_deg"
-  )
+  var showArchiveLinks by remember { mutableStateOf(false) }
 
   val iconVariant = remember(preferences.appIconVariantId) {
     AppIconVariant.fromId(preferences.appIconVariantId)
@@ -176,14 +170,16 @@ fun HomeScreen(
               onClick = { viewModel.refresh() },
               modifier = Modifier.testTag("home_refresh_btn")
             ) {
+              HomeRefreshIcon(isRefreshing = uiState.isRefreshing)
+            }
+            IconButton(
+              onClick = { showArchiveLinks = true },
+              modifier = Modifier.testTag("home_archive_links_btn")
+            ) {
               Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = "Refresh Home",
-                modifier = Modifier
-                  .size(21.dp)
-                  .graphicsLayer {
-                    rotationZ = if (uiState.isRefreshing) spinAngle else 0f
-                  }
+                imageVector = Icons.Default.Info,
+                contentDescription = "Internet Archive links & Donate",
+                modifier = Modifier.size(21.dp)
               )
             }
             IconButton(
@@ -525,6 +521,36 @@ fun HomeScreen(
         }
       )
     }
+
+    if (showArchiveLinks) {
+      ArchiveLinksSheet(onDismiss = { showArchiveLinks = false })
+    }
+  }
+}
+
+@Composable
+private fun HomeRefreshIcon(isRefreshing: Boolean) {
+  if (isRefreshing) {
+    val refreshSpin = rememberInfiniteTransition(label = "home_refresh")
+    val spinAngle by refreshSpin.animateFloat(
+      initialValue = 0f,
+      targetValue = 360f,
+      animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+      label = "spin_deg"
+    )
+    Icon(
+      imageVector = Icons.Default.Refresh,
+      contentDescription = "Refreshing Home",
+      modifier = Modifier
+        .size(21.dp)
+        .graphicsLayer { rotationZ = spinAngle }
+    )
+  } else {
+    Icon(
+      imageVector = Icons.Default.Refresh,
+      contentDescription = "Refresh Home",
+      modifier = Modifier.size(21.dp)
+    )
   }
 }
 
@@ -539,10 +565,8 @@ private fun TopCollectionGridCard(
     onClick = onClick,
     shape = RoundedCornerShape(preferences.cardCornerRadiusDp.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    modifier = modifier
-      .pressScale()
-      .testTag("top_collection_${item.identifier}")
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    modifier = modifier.testTag("top_collection_${item.identifier}")
   ) {
     Column(modifier = Modifier.fillMaxWidth()) {
       ArchiveThumbnail(
@@ -584,10 +608,8 @@ private fun TopCollectionListRow(
     onClick = onClick,
     shape = RoundedCornerShape(preferences.cardCornerRadiusDp.dp),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    modifier = modifier
-      .pressScale()
-      .testTag("top_collection_${item.identifier}")
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    modifier = modifier.testTag("top_collection_${item.identifier}")
   ) {
     Row(
       modifier = Modifier

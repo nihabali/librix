@@ -132,6 +132,25 @@ class DownloadManagerController(
 
   suspend fun retryDownload(taskId: String) = resumeDownload(taskId)
 
+  suspend fun pauseAllActive(tasks: List<DownloadTaskEntity>) {
+    tasks.filter {
+      val s = DownloadState.fromId(it.state)
+      s == DownloadState.DOWNLOADING || s == DownloadState.QUEUED
+    }.forEach { pauseDownload(it.id) }
+  }
+
+  suspend fun resumeAllPaused(tasks: List<DownloadTaskEntity>) {
+    tasks.filter { DownloadState.fromId(it.state) == DownloadState.PAUSED }
+      .forEach { resumeDownload(it.id) }
+  }
+
+  suspend fun retryAllFailed(tasks: List<DownloadTaskEntity>) {
+    tasks.filter {
+      val s = DownloadState.fromId(it.state)
+      s == DownloadState.FAILED || s == DownloadState.CANCELLED
+    }.forEach { resumeDownload(it.id) }
+  }
+
   suspend fun cancelDownload(taskId: String) {
     val task = downloadDao.getById(taskId) ?: return
     downloadDao.upsert(

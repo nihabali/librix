@@ -1,6 +1,8 @@
 package com.example
 
 import android.app.Application
+import android.content.Context
+import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
@@ -23,10 +25,12 @@ class LibrixApplication : Application(), ImageLoaderFactory {
 
   override fun onCreate() {
     super.onCreate()
-    NetworkModule.init(this)
+    val cachePrefs = getSharedPreferences(CACHE_PREFS_NAME, Context.MODE_PRIVATE)
+    val initialHttpMb = cachePrefs.getInt(KEY_HTTP_CACHE_MB, 32).coerceIn(8, 256)
+    NetworkModule.init(this, httpCacheLimitMb = initialHttpMb)
     container = AppContainer(this)
 
-    // Keep OkHttp / Coil / Downloader proxy settings in sync reactively
+    // Keep OkHttp / Coil / Downloader proxy & cache limits in sync reactively
     appScope.launch {
       container.settingsDataStore.preferences
         .map { p ->
@@ -43,26 +47,62 @@ class LibrixApplication : Application(), ImageLoaderFactory {
           NetworkModule.applyProxy(proxy)
         }
     }
+    appScope.launch {
+      container.settingsDataStore.preferences
+        .map { it.httpCacheLimitMb to it.imageCacheLimitMb }
+        .distinctUntilChanged()
+        .collect { (httpMb, imageMb) ->
+          cachePrefs.edit()
+            .putInt(KEY_HTTP_CACHE_MB, httpMb)
+            .putInt(KEY_IMAGE_CACHE_MB, imageMb)
+            .apply()
+          NetworkModule.updateCacheLimitMb(this@LibrixApplication, httpMb)
+        }
+    }
   }
 
   override fun newImageLoader(): ImageLoader {
+    val cachePrefs = getSharedPreferences(CACHE_PREFS_NAME, Context.MODE_PRIVATE)
+    val imageLimitMb = cachePrefs.getInt(KEY_IMAGE_CACHE_MB, 150).coerceIn(32, 1024)
     return ImageLoader.Builder(this)
       .okHttpClient { NetworkModule.imageOkHttpClient }
       .memoryCache {
         MemoryCache.Builder(this)
-          .maxSizePercent(0.25)
+          .maxSizePercent(0.20)
           .build()
       }
       .diskCache {
         DiskCache.Builder()
           .directory(cacheDir.resolve("image_cache"))
-          .maxSizeBytes(120L * 1024L * 1024L) // 120 MB thumbnail cache
+          .maxSizeBytes(imageLimitMb.toLong() * 1024L * 1024L)
           .build()
       }
-      .crossfade(120)
+      .crossfade(80)
       .allowRgb565(true)
       .dispatcher(Dispatchers.IO)
       .respectCacheHeaders(false)
       .build()
+  }
+
+  fun getImageCacheSizeBytes(): Long =
+    NetworkModule.dirSizeBytes(cacheDir.resolve("image_cache"))
+
+  fun getHttpCacheSizeBytes(): Long =
+    NetworkModule.getHttpCacheSizeBytes(this)
+
+  fun clearAllCaches() {
+    runCatching {
+      val loader = Coil.imageLoader(this)
+      loader.memoryCache?.clear()
+      loader.diskCache?.clear()
+    }
+    runCatching { cacheDir.resolve("image_cache").listFiles()?.forEach { it.deleteRecursively() } }
+    NetworkModule.clearHttpCache(this)
+  }
+
+  companion object {
+    const val CACHE_PREFS_NAME = "librix_cache_limits"
+    const val KEY_IMAGE_CACHE_MB = "image_cache_limit_mb"
+    const val KEY_HTTP_CACHE_MB = "http_cache_limit_mb"
   }
 }

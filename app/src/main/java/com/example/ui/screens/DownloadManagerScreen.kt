@@ -148,6 +148,58 @@ fun DownloadManagerScreen(
         )
       }
 
+      if (selectedTab == 0 && active.isNotEmpty()) {
+        val hasRunningOrQueued = active.any {
+          val s = DownloadState.fromId(it.state)
+          s == DownloadState.DOWNLOADING || s == DownloadState.QUEUED
+        }
+        val hasPaused = active.any { DownloadState.fromId(it.state) == DownloadState.PAUSED }
+        val hasFailed = active.any {
+          val s = DownloadState.fromId(it.state)
+          s == DownloadState.FAILED || s == DownloadState.CANCELLED
+        }
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+          if (hasRunningOrQueued) {
+            OutlinedButton(
+              onClick = { viewModel.pauseAllDownloads() },
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              modifier = Modifier.testTag("dl_pause_all_btn")
+            ) {
+              Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Pause All", maxLines = 1, softWrap = false)
+            }
+          }
+          if (hasPaused) {
+            OutlinedButton(
+              onClick = { viewModel.resumeAllDownloads() },
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              modifier = Modifier.testTag("dl_resume_all_btn")
+            ) {
+              Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Resume All", maxLines = 1, softWrap = false)
+            }
+          }
+          if (hasFailed) {
+            OutlinedButton(
+              onClick = { viewModel.retryAllFailedDownloads() },
+              contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+              modifier = Modifier.testTag("dl_retry_all_btn")
+            ) {
+              Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Retry All", maxLines = 1, softWrap = false)
+            }
+          }
+        }
+      }
+
       if (selectedTab == 1 && completed.isNotEmpty()) {
         LazyRow(
           contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -287,7 +339,7 @@ fun DownloadTaskCard(
       containerColor = MaterialTheme.colorScheme.surfaceContainerLow
     ),
     shape = RoundedCornerShape(18.dp),
-    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     modifier = modifier
       .fillMaxWidth()
       .testTag("download_task_${task.id}")

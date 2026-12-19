@@ -33,8 +33,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.content.Context
+import com.example.core.AppUpdateChecker
+import com.example.core.AppUpdateInfo
 import com.example.core.BackgroundPermissionsHelper
 import com.example.domain.model.AppPreferences
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.navigation.LibrixAppRoot
 import com.example.ui.theme.LibrixTheme
 import kotlinx.coroutines.launch
@@ -54,6 +58,11 @@ class MainActivity : ComponentActivity() {
       val context = LocalContext.current
       val scope = rememberCoroutineScope()
       var showBgPermissionDialog by remember { mutableStateOf(false) }
+      var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
+      val launchPrefs = remember(context) {
+        context.getSharedPreferences("librix_launch_flags", Context.MODE_PRIVATE)
+      }
 
       val notifLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -66,15 +75,17 @@ class MainActivity : ComponentActivity() {
         }
       }
 
-      // One-time prompt for reliable background downloads, notifications & OEM Auto-Start
-      LaunchedEffect(preferences.autoStartPromptShown) {
-        if (!preferences.autoStartPromptShown) {
+      // Truly one-time prompt guarded by synchronous SharedPreferences (never repeats on cold start)
+      LaunchedEffect(Unit) {
+        val alreadyShown = launchPrefs.getBoolean("bg_prompt_shown", false)
+        if (!alreadyShown) {
+          launchPrefs.edit().putBoolean("bg_prompt_shown", true).apply()
+          container.settingsDataStore.setAutoStartPromptShown(true)
+
           val needsBattery = !BackgroundPermissionsHelper.isIgnoringBatteryOptimizations(context)
           val hasAutoStart = BackgroundPermissionsHelper.findAutoStartIntent(context) != null
           if (needsBattery || hasAutoStart) {
             showBgPermissionDialog = true
-          } else {
-            container.settingsDataStore.setAutoStartPromptShown(true)
           }
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -83,6 +94,17 @@ class MainActivity : ComponentActivity() {
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
               notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+          }
+        }
+      }
+
+      // Background update check ONLY runs when the user explicitly turns it ON in Settings
+      LaunchedEffect(preferences.autoCheckUpdates, preferences.skippedUpdateTag) {
+        if (preferences.autoCheckUpdates) {
+          AppUpdateChecker.checkLatestRelease().onSuccess { info ->
+            if (info != null && info.tagName != preferences.skippedUpdateTag) {
+              availableUpdate = info
             }
           }
         }
@@ -130,10 +152,22 @@ class MainActivity : ComponentActivity() {
             confirmButton = {
               TextButton(onClick = {
                 showBgPermissionDialog = false
+                launchPrefs.edit().putBoolean("bg_prompt_shown", true).apply()
                 scope.launch { container.settingsDataStore.setAutoStartPromptShown(true) }
               }) {
                 Text("Done")
               }
+            }
+          )
+        }
+
+        availableUpdate?.let { info ->
+          AppUpdateDialog(
+            info = info,
+            onDismiss = { availableUpdate = null },
+            onSkipVersion = {
+              availableUpdate = null
+              scope.launch { container.settingsDataStore.setSkippedUpdateTag(info.tagName) }
             }
           )
         }
