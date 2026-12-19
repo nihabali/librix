@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -68,6 +69,7 @@ import com.example.domain.model.ViewMode
 import com.example.ui.components.ArchiveItemCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
+import com.example.ui.components.LoadMoreFooterButton
 import com.example.ui.components.LoadingStateView
 import com.example.ui.components.pressScale
 import com.example.ui.viewmodel.ExploreCategorySpec
@@ -223,15 +225,6 @@ fun ExploreScreen(
           )
           isGrid -> {
             val gridState = rememberLazyGridState()
-            val shouldLoadMore by remember {
-              derivedStateOf {
-                val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                last >= uiState.items.size - 4
-              }
-            }
-            LaunchedEffect(shouldLoadMore) {
-              if (shouldLoadMore && uiState.canLoadMore) viewModel.loadMore()
-            }
             LazyVerticalGrid(
               state = gridState,
               columns = GridCells.Fixed(preferences.gridColumns),
@@ -258,24 +251,20 @@ fun ExploreScreen(
                   onOpenOnWeb = { onOpenOnWeb(item) }
                 )
               }
-              if (uiState.isLoadingMore) {
-                item {
-                  LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+              if (uiState.canLoadMore || uiState.isLoadingMore) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "explore_load_more") {
+                  LoadMoreFooterButton(
+                    isLoading = uiState.isLoadingMore,
+                    loadedCount = uiState.items.size,
+                    totalCount = uiState.totalFound,
+                    onClick = { viewModel.loadMore() }
+                  )
                 }
               }
             }
           }
           else -> {
             val listState = rememberLazyListState()
-            val shouldLoadMore by remember {
-              derivedStateOf {
-                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                last >= uiState.items.size - 4
-              }
-            }
-            LaunchedEffect(shouldLoadMore) {
-              if (shouldLoadMore && uiState.canLoadMore) viewModel.loadMore()
-            }
             LazyColumn(
               state = listState,
               modifier = Modifier.fillMaxSize(),
@@ -301,8 +290,15 @@ fun ExploreScreen(
                   modifier = Modifier.fillMaxWidth()
                 )
               }
-              if (uiState.isLoadingMore) {
-                item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+              if (uiState.canLoadMore || uiState.isLoadingMore) {
+                item(key = "explore_list_load_more") {
+                  LoadMoreFooterButton(
+                    isLoading = uiState.isLoadingMore,
+                    loadedCount = uiState.items.size,
+                    totalCount = uiState.totalFound,
+                    onClick = { viewModel.loadMore() }
+                  )
+                }
               }
             }
           }

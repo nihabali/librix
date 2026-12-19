@@ -15,9 +15,12 @@ import okhttp3.Credentials
 import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody
 import retrofit2.Retrofit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 data class ProxyConfig(
   val mode: ProxyMode = ProxyMode.NONE,
@@ -113,6 +116,34 @@ object NetworkModule {
   internal fun dirSizeBytes(dir: File): Long {
     if (!dir.exists()) return 0L
     return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+  }
+
+  suspend fun testProxyConnection(proxyConfig: ProxyConfig): Result<Long> = withContext(Dispatchers.IO) {
+    runCatching {
+      val testClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .apply {
+          if (proxyConfig.mode == ProxyMode.NONE) dns(smartDnsResolver)
+        }
+        .applyProxyConfig(proxyConfig)
+        .build()
+      val request = Request.Builder()
+        .url("https://archive.org/advancedsearch.php?q=identifier%3Ainternetarchive&fl%5B%5D=identifier&rows=1&output=json")
+        .header("User-Agent", USER_AGENT)
+        .get()
+        .build()
+      val startedAt = System.nanoTime()
+      testClient.newCall(request).execute().use { response ->
+        if (!response.isSuccessful) {
+          throw IOException("Archive returned HTTP ${response.code} through proxy.")
+        }
+        val elapsedMs = ((System.nanoTime() - startedAt) / 1_000_000L).coerceAtLeast(1L)
+        elapsedMs
+      }
+    }
   }
 
   fun applyNetworkConfig(dnsConfig: DnsConfig, forceRebuild: Boolean = false) {

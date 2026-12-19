@@ -1,0 +1,796 @@
+package com.example.ui.screens
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Coffee
+import androidx.compose.material.icons.filled.ColorLens
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.example.BuildConfig
+import com.example.core.AppIconVariant
+import com.example.core.AppUpdateChecker
+import com.example.core.BackgroundPermissionsHelper
+import com.example.core.ExternalLinksConfig
+import com.example.domain.model.AppPreferences
+import com.example.domain.model.ColorPalettePreset
+import com.example.domain.model.DnsProvider
+import com.example.domain.model.ProxyMode
+import com.example.domain.model.ReadingFontFamily
+import com.example.domain.model.ThemeMode
+import com.example.domain.model.ViewMode
+import com.example.ui.theme.AccentColorOptions
+import com.example.ui.viewmodel.ProxyTestState
+import com.example.ui.viewmodel.SettingsViewModel
+import com.example.ui.viewmodel.StorageStats
+
+@Composable
+internal fun AppearanceSettingsContent(
+  prefs: AppPreferences,
+  viewModel: SettingsViewModel,
+  onOpenCustomPalette: () -> Unit
+) {
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp)
+  ) {
+    item {
+      SettingsSectionCard(title = "Theme & Colors") {
+        Text("Theme Mode", style = MaterialTheme.typography.labelLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(ThemeMode.entries) { mode ->
+            FilterChip(
+              selected = prefs.themeMode == mode,
+              onClick = { viewModel.setThemeMode(mode) },
+              shape = CircleShape,
+              label = { Text(mode.label, maxLines = 1, softWrap = false) }
+            )
+          }
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          SettingSwitchRow(
+            title = "Dynamic Color (Material You)",
+            subtitle = "Use wallpaper-derived colors",
+            checked = prefs.dynamicColor,
+            onCheckedChange = { viewModel.setDynamicColor(it) }
+          )
+        }
+        SettingSwitchRow(
+          title = "Pure Black Dark Mode",
+          subtitle = "True #000000 AMOLED backgrounds",
+          checked = prefs.pureBlackDarkMode,
+          onCheckedChange = { viewModel.setPureBlackDarkMode(it) }
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Text("Color Palette", style = MaterialTheme.typography.labelLarge)
+          TextButton(
+            onClick = onOpenCustomPalette,
+            modifier = Modifier.testTag("custom_palette_btn")
+          ) {
+            Icon(Icons.Default.ColorLens, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Custom", maxLines = 1, softWrap = false)
+          }
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(ColorPalettePreset.entries) { preset ->
+            val isSelected = if (preset == ColorPalettePreset.MONOCHROME) {
+              prefs.monochromeMode || (!prefs.dynamicColor && prefs.colorPalette == preset && prefs.accentOverrideHex == null)
+            } else {
+              !prefs.dynamicColor && !prefs.monochromeMode && prefs.colorPalette == preset && prefs.accentOverrideHex == null
+            }
+            FilterChip(
+              selected = isSelected,
+              onClick = { viewModel.setColorPalette(preset) },
+              shape = CircleShape,
+              leadingIcon = {
+                Box(
+                  modifier = Modifier
+                    .size(14.dp)
+                    .clip(CircleShape)
+                    .background(Color(preset.primaryHex))
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), CircleShape)
+                )
+              },
+              label = { Text(preset.label, maxLines = 1, softWrap = false) }
+            )
+          }
+        }
+        Text("Quick Swatches", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+          items(AccentColorOptions) { hex ->
+            val selected = !prefs.monochromeMode && !prefs.dynamicColor && prefs.accentOverrideHex == hex
+            Box(
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(Color(hex))
+                .border(
+                  width = if (selected) 3.dp else 1.dp,
+                  color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outline,
+                  shape = CircleShape
+                )
+                .clickable {
+                  viewModel.setDynamicColor(false)
+                  viewModel.setAccentOverride(hex)
+                },
+              contentAlignment = Alignment.Center
+            ) {
+              if (selected) {
+                Icon(Icons.Default.Check, contentDescription = "Selected swatch", tint = Color.White, modifier = Modifier.size(18.dp))
+              }
+            }
+          }
+        }
+      }
+    }
+
+    item {
+      SettingsSectionCard(title = "Navigation & Layout") {
+        SettingSwitchRow(
+          title = "Show Bottom Bar Labels",
+          subtitle = "Turn off for a sleek icon-only floating pill bar",
+          checked = prefs.showNavLabels,
+          onCheckedChange = { viewModel.setShowNavLabels(it) },
+          switchTestTag = "show_nav_labels_switch"
+        )
+        HorizontalDivider()
+        Text("Default View Mode", style = MaterialTheme.typography.labelLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          ViewMode.displayEntries.forEach { mode ->
+            val selected = if (mode == ViewMode.GRID) prefs.viewMode.isGrid else !prefs.viewMode.isGrid
+            FilterChip(
+              selected = selected,
+              onClick = { viewModel.setViewMode(mode) },
+              shape = CircleShape,
+              label = { Text(mode.label, maxLines = 1, softWrap = false) }
+            )
+          }
+        }
+        Text("Card Corner Radius: ${prefs.cardCornerRadiusDp} dp", style = MaterialTheme.typography.labelLarge)
+        Slider(
+          value = prefs.cardCornerRadiusDp.toFloat(),
+          onValueChange = { viewModel.setCardCornerRadius(it.toInt()) },
+          valueRange = 4f..24f
+        )
+        Text("Item Spacing: ${prefs.itemSpacingDp} dp", style = MaterialTheme.typography.labelLarge)
+        Slider(
+          value = prefs.itemSpacingDp.toFloat(),
+          onValueChange = { viewModel.setItemSpacing(it.toInt()) },
+          valueRange = 6f..20f
+        )
+        Text("Grid Columns: ${prefs.gridColumns}", style = MaterialTheme.typography.labelLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(listOf(2, 3, 4)) { cols ->
+            FilterChip(
+              selected = prefs.gridColumns == cols,
+              onClick = { viewModel.setGridColumns(cols) },
+              shape = CircleShape,
+              label = { Text("$cols Cols", maxLines = 1, softWrap = false) }
+            )
+          }
+        }
+        SettingSwitchRow(
+          title = "Compact Card Density",
+          checked = prefs.cardDensityCompact,
+          onCheckedChange = { viewModel.setCardDensityCompact(it) }
+        )
+        SettingSwitchRow(
+          title = "Large Thumbnails",
+          checked = prefs.largeThumbnails,
+          onCheckedChange = { viewModel.setLargeThumbnails(it) }
+        )
+      }
+    }
+
+    item {
+      SettingsSectionCard(title = "App Launcher Icon") {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          items(AppIconVariant.entries, key = { it.id }) { variant ->
+            val isSelected = prefs.appIconVariantId == variant.id
+            Card(
+              onClick = { viewModel.selectAppIcon(variant) },
+              shape = RoundedCornerShape(14.dp),
+              colors = CardDefaults.cardColors(
+                containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
+              ),
+              modifier = Modifier
+                .width(116.dp)
+                .testTag("icon_variant_${variant.id}")
+            ) {
+              Column(
+                modifier = Modifier.padding(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+              ) {
+                Image(
+                  painter = painterResource(variant.drawableRes),
+                  contentDescription = variant.displayName,
+                  modifier = Modifier.size(46.dp)
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                  text = variant.displayName,
+                  style = MaterialTheme.typography.labelMedium,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun NetworkSettingsContent(
+  prefs: AppPreferences,
+  proxyTestState: ProxyTestState,
+  viewModel: SettingsViewModel
+) {
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp)
+  ) {
+    item {
+      SettingsSectionCard(title = "Smart DNS (DNS-over-HTTPS)") {
+        Text(
+          "Bypasses slow ISP DNS so Internet Archive responds quickly without needing a VPN.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(DnsProvider.entries, key = { it.id }) { provider ->
+            FilterChip(
+              selected = prefs.dnsProvider == provider,
+              onClick = { viewModel.setDnsProvider(provider) },
+              shape = CircleShape,
+              label = { Text(provider.label, maxLines = 1, softWrap = false) },
+              modifier = Modifier.testTag("dns_chip_${provider.id}")
+            )
+          }
+        }
+        Text(
+          text = "Active: ${prefs.dnsProvider.label} (${prefs.dnsProvider.subtitle}) • Auto-falls back to System DNS if blocked.",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        SettingSwitchRow(
+          title = "Prefer IPv4 Connections",
+          subtitle = "Avoids multi-second stalls on broken IPv6 routes",
+          checked = prefs.preferIpv4,
+          onCheckedChange = { viewModel.setPreferIpv4(it) },
+          switchTestTag = "prefer_ipv4_switch"
+        )
+        SettingSwitchRow(
+          title = "Fast Response & Disk Cache",
+          subtitle = "Reuses saved feeds & metadata across restarts",
+          checked = prefs.fastCacheMode,
+          onCheckedChange = { viewModel.setFastCacheMode(it) },
+          switchTestTag = "fast_cache_mode_switch"
+        )
+      }
+    }
+
+    item {
+      SettingsProxyCard(
+        prefs = prefs,
+        proxyTestState = proxyTestState,
+        onSaveAndTest = { mode, host, port, user, pass ->
+          viewModel.saveProxySettings(mode, host, port, user, pass)
+        },
+        onTestSaved = { viewModel.testSavedProxyConnection() },
+        onDisableProxy = { viewModel.saveProxySettings(ProxyMode.NONE, "", "8080", "", "") }
+      )
+    }
+  }
+}
+
+@Composable
+internal fun DownloadsStorageSettingsContent(
+  prefs: AppPreferences,
+  stats: StorageStats,
+  viewModel: SettingsViewModel,
+  onPickFolder: () -> Unit,
+  onRequestNotifPermission: () -> Unit,
+  onOpenDownloads: () -> Unit,
+  onOpenBackup: () -> Unit
+) {
+  val context = LocalContext.current
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp)
+  ) {
+    item {
+      SettingsSectionCard(title = "Downloads") {
+        SettingSwitchRow(
+          title = "Save to Public Downloads",
+          subtitle = "Export files to Downloads/Librix/<Category>",
+          checked = prefs.saveToPublicDownloads,
+          onCheckedChange = { viewModel.setSaveToPublicDownloads(it) }
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("Custom Download Folder", style = MaterialTheme.typography.titleSmall)
+            Text(
+              prefs.downloadTreeUri ?: if (prefs.saveToPublicDownloads) "Downloads/Librix/ (Default)" else "App Storage",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis
+            )
+          }
+          Spacer(Modifier.width(8.dp))
+          OutlinedButton(onClick = onPickFolder) {
+            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Choose", maxLines = 1, softWrap = false)
+          }
+        }
+        if (prefs.downloadTreeUri != null) {
+          TextButton(onClick = { viewModel.setDownloadTreeUri(null) }) {
+            Text("Use Default Folder")
+          }
+        }
+        HorizontalDivider()
+        Text("Concurrent Downloads: ${prefs.maxConcurrentDownloads}", style = MaterialTheme.typography.labelLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(listOf(1, 2, 3, 4, 5)) { c ->
+            FilterChip(
+              selected = prefs.maxConcurrentDownloads == c,
+              onClick = { viewModel.setMaxConcurrentDownloads(c) },
+              shape = CircleShape,
+              label = { Text("$c", maxLines = 1, softWrap = false) }
+            )
+          }
+        }
+        Text("Threads per Download: ${prefs.downloadThreads}", style = MaterialTheme.typography.labelLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(listOf(1, 2, 3, 4)) { t ->
+            FilterChip(
+              selected = prefs.downloadThreads == t,
+              onClick = { viewModel.setDownloadThreads(t) },
+              shape = CircleShape,
+              label = { Text("${t}x", maxLines = 1, softWrap = false) }
+            )
+          }
+        }
+        SettingSwitchRow(
+          title = "Auto Retry Failed Downloads",
+          checked = prefs.autoRetryDownloads,
+          onCheckedChange = { viewModel.setAutoRetryDownloads(it) }
+        )
+        if (prefs.autoRetryDownloads) {
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf(1, 2, 3, 5)) { r ->
+              FilterChip(
+                selected = prefs.downloadMaxRetries == r,
+                onClick = { viewModel.setDownloadMaxRetries(r) },
+                shape = CircleShape,
+                label = { Text("$r tries", maxLines = 1, softWrap = false) }
+              )
+            }
+          }
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf(5, 10, 30, 60)) { sec ->
+              FilterChip(
+                selected = prefs.downloadRetryDelaySec == sec,
+                onClick = { viewModel.setDownloadRetryDelaySec(sec) },
+                shape = CircleShape,
+                label = { Text("${sec}s delay", maxLines = 1, softWrap = false) }
+              )
+            }
+          }
+        }
+        SettingSwitchRow(
+          title = "Wi-Fi Only Downloads",
+          checked = prefs.wifiOnlyDownloads,
+          onCheckedChange = { viewModel.setWifiOnlyDownloads(it) }
+        )
+        SettingSwitchRow(
+          title = "Download Notifications",
+          subtitle = "Progress bar with Pause, Resume & Cancel",
+          checked = prefs.downloadNotifications,
+          onCheckedChange = { enabled ->
+            if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+              val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+              ) == PackageManager.PERMISSION_GRANTED
+              if (!granted) onRequestNotifPermission() else viewModel.setDownloadNotifications(true)
+            } else {
+              viewModel.setDownloadNotifications(enabled)
+            }
+          }
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = { BackgroundPermissionsHelper.openBatteryOptimizationRequest(context) },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1f)
+          ) {
+            Icon(Icons.Default.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Background", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          OutlinedButton(
+            onClick = { BackgroundPermissionsHelper.openAutoStartSettings(context) },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1f)
+          ) {
+            Icon(Icons.Default.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Auto-Start", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+        OutlinedButton(onClick = onOpenDownloads, modifier = Modifier.fillMaxWidth()) {
+          Text("Open Download Manager")
+        }
+      }
+    }
+
+    item {
+      SettingsSectionCard(title = "Cache & Backup") {
+        Text(
+          "Thumbnails: ${viewModel.formatBytes(stats.imageCacheBytes)} / ${prefs.imageCacheLimitMb} MB • HTTP: ${viewModel.formatBytes(stats.httpCacheBytes)} / ${prefs.httpCacheLimitMb} MB",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+          "Offline Downloads: ${viewModel.formatBytes(stats.offlineDownloadsBytes)} • DB: ${viewModel.formatBytes(stats.databaseBytes)}",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text("Thumbnail Cache Limit", style = MaterialTheme.typography.labelLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(listOf(50, 100, 150, 250, 500)) { mb ->
+            FilterChip(
+              selected = prefs.imageCacheLimitMb == mb,
+              onClick = { viewModel.setImageCacheLimitMb(mb) },
+              shape = CircleShape,
+              label = { Text("${mb} MB", maxLines = 1, softWrap = false) }
+            )
+          }
+        }
+        Text("HTTP / Feed Cache Limit", style = MaterialTheme.typography.labelLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(listOf(16, 32, 64, 128)) { mb ->
+            FilterChip(
+              selected = prefs.httpCacheLimitMb == mb,
+              onClick = { viewModel.setHttpCacheLimitMb(mb) },
+              shape = CircleShape,
+              label = { Text("${mb} MB", maxLines = 1, softWrap = false) }
+            )
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = { viewModel.clearCache() },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1f).testTag("clear_all_caches_btn")
+          ) {
+            Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Clear Caches", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          OutlinedButton(
+            onClick = { viewModel.clearSearchHistory() },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.weight(1f)
+          ) {
+            Text("Clear History", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+        OutlinedButton(onClick = onOpenBackup, modifier = Modifier.fillMaxWidth()) {
+          Text("Backup & Restore Library")
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun ReadingPlaybackSettingsContent(
+  prefs: AppPreferences,
+  viewModel: SettingsViewModel
+) {
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp)
+  ) {
+    item {
+      SettingsSectionCard(title = "Typography & Reading") {
+        Text("Interface Text Scale: ${String.format("%.2f", prefs.uiTextScale)}x", style = MaterialTheme.typography.labelLarge)
+        Slider(
+          value = prefs.uiTextScale,
+          onValueChange = { viewModel.setUiTextScale(it) },
+          valueRange = 0.85f..1.25f
+        )
+        Text("Reader Font Size: ${prefs.readerFontSizeSp} sp", style = MaterialTheme.typography.labelLarge)
+        Slider(
+          value = prefs.readerFontSizeSp.toFloat(),
+          onValueChange = { viewModel.setReaderFontSize(it.toInt()) },
+          valueRange = 13f..30f
+        )
+        Text("Reading Font", style = MaterialTheme.typography.labelLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(ReadingFontFamily.entries) { ff ->
+            FilterChip(
+              selected = prefs.readerFontFamily == ff,
+              onClick = { viewModel.setReaderFontFamily(ff) },
+              shape = CircleShape,
+              label = { Text(ff.label, maxLines = 1, softWrap = false) }
+            )
+          }
+        }
+        Text("Reader Line Spacing: ${String.format("%.2f", prefs.readerLineSpacing)}x", style = MaterialTheme.typography.labelLarge)
+        Slider(
+          value = prefs.readerLineSpacing,
+          onValueChange = { viewModel.setReaderLineSpacing(it) },
+          valueRange = 1.2f..2.1f
+        )
+      }
+    }
+
+    item {
+      SettingsSectionCard(title = "Audio & Video Playback") {
+        Text("Default Playback Speed: ${String.format("%.2f", prefs.defaultPlaybackSpeed)}x", style = MaterialTheme.typography.labelLarge)
+        Slider(
+          value = prefs.defaultPlaybackSpeed,
+          onValueChange = { viewModel.setDefaultPlaybackSpeed(it) },
+          valueRange = 0.5f..2.0f
+        )
+        SettingSwitchRow(
+          title = "Auto Resume Media",
+          subtitle = "Continue audio and video from saved position",
+          checked = prefs.autoResumeMedia,
+          onCheckedChange = { viewModel.setAutoResumeMedia(it) }
+        )
+        SettingSwitchRow(
+          title = "Dynamic Artwork Colors",
+          subtitle = "Match player accent & gradient to album artwork",
+          checked = prefs.dynamicArtworkColors,
+          onCheckedChange = { viewModel.setDynamicArtworkColors(it) },
+          switchTestTag = "dynamic_artwork_colors_switch"
+        )
+        Text("Default Sleep Timer: ${prefs.defaultSleepTimerMinutes} min", style = MaterialTheme.typography.labelLarge)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          items(listOf(15, 30, 45, 60)) { min ->
+            FilterChip(
+              selected = prefs.defaultSleepTimerMinutes == min,
+              onClick = { viewModel.setDefaultSleepTimer(min) },
+              shape = CircleShape,
+              label = { Text("${min}m", maxLines = 1, softWrap = false) }
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun PerformanceUpdatesSettingsContent(
+  prefs: AppPreferences,
+  isCheckingUpdate: Boolean,
+  viewModel: SettingsViewModel,
+  onCheckUpdatesNow: () -> Unit
+) {
+  val context = LocalContext.current
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp)
+  ) {
+    item {
+      SettingsSectionCard(title = "Display Performance") {
+        SettingSwitchRow(
+          title = "Force High Refresh Rate",
+          subtitle = "Use device's highest screen refresh rate (90/120 Hz)",
+          checked = prefs.forceHighRefreshRate,
+          onCheckedChange = { viewModel.setForceHighRefreshRate(it) },
+          switchTestTag = "force_high_refresh_switch"
+        )
+      }
+    }
+    item {
+      SettingsSectionCard(title = "App Updates") {
+        SettingSwitchRow(
+          title = "Allow Background Update Check",
+          subtitle = "Check GitHub Releases & notify when a newer version is out",
+          checked = prefs.autoCheckUpdates,
+          onCheckedChange = { enabled ->
+            viewModel.setAutoCheckUpdates(enabled)
+            if (enabled && !AppUpdateChecker.canRequestInstalls(context)) {
+              AppUpdateChecker.openInstallPermissionSettings(context)
+            }
+          },
+          switchTestTag = "auto_check_updates_switch"
+        )
+        OutlinedButton(
+          enabled = !isCheckingUpdate,
+          onClick = onCheckUpdatesNow,
+          modifier = Modifier.fillMaxWidth().testTag("check_updates_now_btn")
+        ) {
+          Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(if (isCheckingUpdate) "Checking…" else "Check for Updates Now", maxLines = 1, softWrap = false)
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun AboutLibrixSettingsContent(
+  appIconVariantId: String,
+  onOpenExternalUrl: (String) -> Unit
+) {
+  val iconVariant = remember(appIconVariantId) { AppIconVariant.fromId(appIconVariantId) }
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp)
+  ) {
+    item {
+      Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+          Image(
+            painter = painterResource(iconVariant.drawableRes),
+            contentDescription = "Librix icon",
+            modifier = Modifier
+              .size(68.dp)
+              .clip(RoundedCornerShape(18.dp))
+          )
+          Text(
+            text = "Librix",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+          )
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer
+          ) {
+            Text(
+              text = "v${BuildConfig.VERSION_NAME} • Open Source",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onPrimaryContainer,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+          }
+          Text(
+            text = "Built by ${ExternalLinksConfig.DEVELOPER_NAME}. A fast, privacy-first Internet Archive client with zero ads and zero tracking.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+          )
+        }
+      }
+    }
+
+    item {
+      SettingsSectionCard(title = "Links & Support") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = { onOpenExternalUrl(ExternalLinksConfig.GITHUB_PROFILE_URL) },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.weight(1f)
+          ) {
+            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("GitHub Profile", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          OutlinedButton(
+            onClick = { onOpenExternalUrl(ExternalLinksConfig.GITHUB_SOURCE_URL) },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.weight(1f)
+          ) {
+            Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Source Code", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedButton(
+            onClick = { onOpenExternalUrl(ExternalLinksConfig.SPONSOR_URL) },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.weight(1f)
+          ) {
+            Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Sponsor", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+          OutlinedButton(
+            onClick = { onOpenExternalUrl(ExternalLinksConfig.BUY_ME_A_COFFEE_URL) },
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier.weight(1f)
+          ) {
+            Icon(Icons.Default.Coffee, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Buy Coffee", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+      }
+    }
+  }
+}

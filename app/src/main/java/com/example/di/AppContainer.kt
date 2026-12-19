@@ -6,6 +6,7 @@ import com.example.database.LibrixDatabase
 import com.example.download.DownloadManagerController
 import com.example.media.MediaPlaybackController
 import com.example.network.NetworkModule
+import com.example.network.PersistentFeedCache
 import com.example.repository.ArchiveRepository
 import com.example.repository.BackupRepository
 import com.example.repository.LibraryRepository
@@ -17,10 +18,13 @@ class AppContainer(context: Context) {
   val settingsDataStore: SettingsDataStore = SettingsDataStore(appContext)
   val authManager: ArchiveAuthManager = ArchiveAuthManager(appContext, NetworkModule.okHttpClient)
 
+  val feedCache: PersistentFeedCache = PersistentFeedCache(appContext.cacheDir)
+
   val archiveRepository: ArchiveRepository = ArchiveRepository(
     api = NetworkModule.archiveApiService,
     waybackCdxApi = NetworkModule.waybackCdxService,
-    authManager = authManager
+    authManager = authManager,
+    diskCache = feedCache
   )
 
   val libraryRepository: LibraryRepository = LibraryRepository(

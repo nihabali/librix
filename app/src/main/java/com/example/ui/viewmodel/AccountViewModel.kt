@@ -127,11 +127,17 @@ class AccountViewModel(
     _uiState.update { it.copy(isSyncing = true, statusMessage = null, errorMessage = null) }
     viewModelScope.launch {
       when (val res = libraryRepository.syncSupportedAccountFavorites()) {
-        is AppResult.Success -> _uiState.update {
-          it.copy(
-            isSyncing = false,
-            statusMessage = "Profile synced: ${res.data} new favorite${if (res.data == 1) "" else "s"} added locally."
-          )
+        is AppResult.Success -> {
+          val (pulled, pushed) = res.data
+          _uiState.update {
+            it.copy(
+              isSyncing = false,
+              statusMessage = when {
+                pulled == 0 && pushed == 0 -> "Already in sync with your Internet Archive favorites."
+                else -> "Synced: $pulled pulled from Archive.org, $pushed pushed to your favorites."
+              }
+            )
+          }
         }
         is AppResult.Error -> _uiState.update {
           it.copy(isSyncing = false, errorMessage = res.message)

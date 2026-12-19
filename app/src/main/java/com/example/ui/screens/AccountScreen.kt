@@ -27,10 +27,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayCircle
@@ -111,6 +113,8 @@ fun AccountScreen(
   onOpenItem: (String) -> Unit,
   onOpenBrowserUrl: (String) -> Unit,
   onOpenCollection: (Long) -> Unit = {},
+  onOpenUpload: () -> Unit = {},
+  onOpenWayback: () -> Unit = {},
   onRunSearch: (String, String) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier
 ) {
@@ -401,6 +405,87 @@ fun AccountScreen(
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis
                 )
+              }
+            }
+          }
+        }
+
+        // Signed-in Quick Actions
+        item {
+          LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            item {
+              Surface(
+                onClick = onOpenUpload,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.height(48.dp).testTag("account_upload_btn")
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 16.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Text("Upload Item", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                }
+              }
+            }
+            item {
+              Surface(
+                onClick = onOpenWayback,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.height(48.dp)
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 16.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Text("Save Webpage", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                }
+              }
+            }
+            item {
+              Surface(
+                onClick = { onOpenBrowserUrl("https://archive.org/account/s3.php") },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.height(48.dp)
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 16.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Text("S3 Keys", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                }
+              }
+            }
+            item {
+              Surface(
+                onClick = { onOpenBrowserUrl("https://archive.org/details/@${account.username}") },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.height(48.dp)
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 16.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Text("Web Profile", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                }
               }
             }
           }
@@ -761,7 +846,12 @@ fun AccountScreen(
         onDismissRequest = { showSyncConfirm = false },
         title = { Text("Sync Profile?") },
         text = {
-          Text("Librix will merge your Internet Archive favorites into your local offline Favorites list. Your private local collections remain on your device.")
+          Text(
+            "Librix performs a two-way sync of your Internet Archive favorites:\n" +
+              "• Pulls remote Archive.org favorites into your offline Favorites.\n" +
+              "• Pushes your local Favorites and items inside local Collections to your Archive.org favorites.\n\n" +
+              "Note: Archive.org does not provide a public API for private named folders, so your folder names remain safely on-device and in Backup/Restore."
+          )
         },
         confirmButton = {
           Button(onClick = {

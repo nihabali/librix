@@ -124,6 +124,9 @@ class LibrixApplication : Application(), ImageLoaderFactory {
     }
     runCatching { cacheDir.resolve("image_cache").listFiles()?.forEach { it.deleteRecursively() } }
     NetworkModule.clearHttpCache(this)
+    if (::container.isInitialized) {
+      container.archiveRepository.clearMemoryCache()
+    }
   }
 
   companion object {

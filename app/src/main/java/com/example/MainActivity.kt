@@ -1,6 +1,8 @@
 package com.example
 
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -33,9 +35,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import android.content.Context
 import com.example.core.AppUpdateChecker
 import com.example.core.AppUpdateInfo
+import com.example.core.ArchiveDeepLink
+import com.example.core.ArchiveDeepLinkParser
 import com.example.core.BackgroundPermissionsHelper
 import com.example.domain.model.AppPreferences
 import com.example.ui.components.AppUpdateDialog
@@ -45,16 +48,19 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
   private var lastAppliedRefreshHigh: Boolean? = null
+  private val pendingDeepLinkState = mutableStateOf<ArchiveDeepLink?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    pendingDeepLinkState.value = ArchiveDeepLinkParser.parse(intent?.data)
     val container = (application as LibrixApplication).container
 
     setContent {
       val preferences by container.settingsDataStore.preferences.collectAsStateWithLifecycle(
         initialValue = AppPreferences()
       )
+      val incomingDeepLink by pendingDeepLinkState
       val context = LocalContext.current
       val scope = rememberCoroutineScope()
       var showBgPermissionDialog by remember { mutableStateOf(false) }
@@ -115,7 +121,9 @@ class MainActivity : ComponentActivity() {
           val useRail = maxWidth >= 600.dp
           LibrixAppRoot(
             container = container,
-            useNavigationRail = useRail
+            useNavigationRail = useRail,
+            incomingDeepLink = incomingDeepLink,
+            onDeepLinkConsumed = { pendingDeepLinkState.value = null }
           )
         }
 
@@ -199,6 +207,14 @@ class MainActivity : ComponentActivity() {
         attrs.preferredDisplayModeId = bestMode.modeId
         window.attributes = attrs
       }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    ArchiveDeepLinkParser.parse(intent.data)?.let { parsed ->
+      pendingDeepLinkState.value = parsed
     }
   }
 }

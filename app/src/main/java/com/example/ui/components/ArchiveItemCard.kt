@@ -1165,3 +1165,75 @@ fun MiniAudioPlayerBar(
     }
   }
 }
+
+@Composable
+fun LoadMoreFooterButton(
+  isLoading: Boolean,
+  loadedCount: Int,
+  totalCount: Int,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(vertical = 12.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(6.dp)
+  ) {
+    Surface(
+      onClick = onClick,
+      enabled = !isLoading,
+      shape = CircleShape,
+      color = MaterialTheme.colorScheme.secondaryContainer,
+      contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+      tonalElevation = 1.dp,
+      modifier = Modifier
+        .height(48.dp)
+        .testTag("load_more_items_button")
+    ) {
+      Row(
+        modifier = Modifier.padding(horizontal = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        if (isLoading) {
+          CircularProgressIndicator(
+            strokeWidth = 2.dp,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.size(18.dp)
+          )
+          Text(
+            text = "Loading more…",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false
+          )
+        } else {
+          Icon(
+            imageVector = Icons.Default.Refresh,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+          )
+          Text(
+            text = "Load More Items",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false
+          )
+        }
+      }
+    }
+    if (totalCount > 0 && loadedCount > 0) {
+      Text(
+        text = "Showing ${FormatUtils.formatCompactCount(loadedCount.toLong())} of ${FormatUtils.formatCompactCount(totalCount.toLong())}",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1
+      )
+    }
+  }
+}
+

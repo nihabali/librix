@@ -68,9 +68,21 @@ import com.example.domain.model.ArchiveItem
 import com.example.domain.model.MediaTypeFilter
 import com.example.domain.model.SearchFieldScope
 import com.example.domain.model.SortOption
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.core.FormatUtils
 import com.example.ui.components.ArchiveItemCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
+import com.example.ui.components.LoadMoreFooterButton
 import com.example.ui.components.LoadingStateView
 import com.example.ui.viewmodel.SearchViewModel
 
@@ -91,6 +103,7 @@ fun SearchScreen(
   val history by viewModel.searchHistory.collectAsStateWithLifecycle()
   val context = LocalContext.current
   var showFiltersSheet by remember { mutableStateOf(false) }
+  var showSortMenu by remember { mutableStateOf(false) }
 
   val voiceIntent = remember {
     Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -175,16 +188,35 @@ fun SearchScreen(
 
       Spacer(Modifier.height(8.dp))
 
-      // Scope chips (All, Title, Creator, Subject, Identifier)
+      // Compact M3 Scope pill chips (All, Title, Creator, Subject, Identifier)
       LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
       ) {
         items(SearchFieldScope.entries) { scope ->
+          val selected = uiState.filter.scope == scope
           FilterChip(
-            selected = uiState.filter.scope == scope,
+            selected = selected,
             onClick = { viewModel.setScope(scope) },
-            label = { Text(scope.label) }
+            shape = CircleShape,
+            border = FilterChipDefaults.filterChipBorder(
+              enabled = true,
+              selected = selected,
+              borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            ),
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+              selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+            ),
+            label = {
+              Text(
+                text = scope.label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false
+              )
+            }
           )
         }
       }
@@ -221,30 +253,107 @@ fun SearchScreen(
         }
       }
 
-      // Sort & MediaType quick bar when results are shown
+      // Compact Results count + Sort dropdown pill + Media filter pill
       if (uiState.hasSearched) {
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
           horizontalArrangement = Arrangement.SpaceBetween,
           verticalAlignment = Alignment.CenterVertically
         ) {
-          Text(
-            text = "${uiState.totalFound} results",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary
-          )
-          LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(SortOption.entries) { sort ->
-              FilterChip(
-                selected = uiState.filter.sort == sort,
-                onClick = { viewModel.setSort(sort) },
-                leadingIcon = if (uiState.filter.sort == sort) {
-                  { Icon(Icons.Default.Sort, contentDescription = null, modifier = Modifier.size(14.dp)) }
-                } else null,
-                label = { Text(sort.label) }
-              )
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh
+          ) {
+            Text(
+              text = "${FormatUtils.formatCompactCount(uiState.totalFound.toLong())} results",
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.primary,
+              maxLines = 1,
+              softWrap = false,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            )
+          }
+
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            Box {
+              Surface(
+                onClick = { showSortMenu = true },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier
+                  .minimumInteractiveComponentSize()
+                  .height(34.dp)
+              ) {
+                Row(
+                  modifier = Modifier.padding(start = 10.dp, end = 6.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  Icon(Icons.Default.Sort, contentDescription = null, modifier = Modifier.size(15.dp))
+                  Text(
+                    text = uiState.filter.sort.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                  Icon(Icons.Default.ArrowDropDown, contentDescription = "Change sort", modifier = Modifier.size(18.dp))
+                }
+              }
+              DropdownMenu(
+                expanded = showSortMenu,
+                onDismissRequest = { showSortMenu = false }
+              ) {
+                SortOption.entries.forEach { sort ->
+                  DropdownMenuItem(
+                    text = { Text(sort.label) },
+                    trailingIcon = if (uiState.filter.sort == sort) {
+                      { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp)) }
+                    } else null,
+                    onClick = {
+                      showSortMenu = false
+                      viewModel.setSort(sort)
+                    }
+                  )
+                }
+              }
+            }
+
+            Surface(
+              onClick = { showFiltersSheet = true },
+              shape = CircleShape,
+              color = if (uiState.filter.mediaType != MediaTypeFilter.ALL ||
+                uiState.filter.yearFrom.isNotBlank() ||
+                uiState.filter.yearTo.isNotBlank() ||
+                uiState.filter.language.isNotBlank() ||
+                uiState.filter.format.isNotBlank()
+              ) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+              modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .height(34.dp)
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+              ) {
+                Icon(Icons.Default.FilterList, contentDescription = null, modifier = Modifier.size(15.dp))
+                Text(
+                  text = if (uiState.filter.mediaType == MediaTypeFilter.ALL) "Filters" else uiState.filter.mediaType.label,
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  softWrap = false
+                )
+              }
             }
           }
         }
@@ -331,16 +440,6 @@ fun SearchScreen(
         }
         else -> {
           val listState = rememberLazyListState()
-          val shouldLoadMore by remember {
-            derivedStateOf {
-              val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-              last >= uiState.results.size - 4
-            }
-          }
-          LaunchedEffect(shouldLoadMore) {
-            if (shouldLoadMore && uiState.canLoadMore) viewModel.loadMore()
-          }
-
           LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
@@ -360,8 +459,15 @@ fun SearchScreen(
                 modifier = Modifier.fillMaxWidth()
               )
             }
-            if (uiState.isLoadingMore) {
-              item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            if (uiState.canLoadMore || uiState.isLoadingMore) {
+              item(key = "search_load_more") {
+                LoadMoreFooterButton(
+                  isLoading = uiState.isLoadingMore,
+                  loadedCount = uiState.results.size,
+                  totalCount = uiState.totalFound,
+                  onClick = { viewModel.loadMore() }
+                )
+              }
             }
           }
         }

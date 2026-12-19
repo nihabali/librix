@@ -211,5 +211,6 @@ data class AppPreferences(
   val readerHighlightsJson: String = "{}",
   val dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
   val preferIpv4: Boolean = true,
-  val fastCacheMode: Boolean = true
+  val fastCacheMode: Boolean = true,
+  val showNavLabels: Boolean = true
 )

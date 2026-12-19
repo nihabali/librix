@@ -3,6 +3,7 @@ package com.example.ui.navigation
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,6 +11,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +56,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.core.ArchiveDeepLink
 import com.example.core.FormatUtils
 import com.example.database.DownloadTaskEntity
 import com.example.di.AppContainer
@@ -74,6 +77,7 @@ import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.PdfReaderScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.UploadItemScreen
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.screens.WaybackScreen
 import com.example.ui.screens.WaybackWebViewScreen
@@ -113,6 +117,7 @@ object LibrixRoutes {
   const val ACCOUNT = "account"
   const val BACKUP = "backup"
   const val SETTINGS = "settings"
+  const val UPLOAD = "upload"
 
   fun details(identifier: String) = "details/${Uri.encode(identifier)}"
   fun pdfReader(id: String, title: String, file: String, local: String?, thumb: String) =
@@ -129,7 +134,9 @@ object LibrixRoutes {
 @Composable
 fun LibrixAppRoot(
   container: AppContainer,
-  useNavigationRail: Boolean
+  useNavigationRail: Boolean,
+  incomingDeepLink: ArchiveDeepLink? = null,
+  onDeepLinkConsumed: () -> Unit = {}
 ) {
   val context = LocalContext.current
   val navController = rememberNavController()
@@ -159,17 +166,44 @@ fun LibrixAppRoot(
       LibrixRoutes.ACCOUNT,
       LibrixRoutes.SETTINGS,
       LibrixRoutes.BACKUP,
+      LibrixRoutes.UPLOAD,
       LibrixRoutes.PDF_READER,
       LibrixRoutes.EPUB_READER
     )
   }
   val showBottomNav = currentRoute in topLevelRoutes
   val showMiniPlayer = playbackState.hasActiveMedia && currentRoute !in miniPlayerHiddenRoutes
+  val navHeightPad = if (preferences.showNavLabels) 108.dp else 96.dp
   val bottomContentPadding = when {
-    showBottomNav && showMiniPlayer -> 176.dp
-    showBottomNav -> 108.dp
+    showBottomNav && showMiniPlayer -> navHeightPad + 68.dp
+    showBottomNav -> navHeightPad
     showMiniPlayer -> 92.dp
     else -> 24.dp
+  }
+
+  LaunchedEffect(incomingDeepLink) {
+    val link = incomingDeepLink ?: return@LaunchedEffect
+    when (link) {
+      is ArchiveDeepLink.ItemDetails -> {
+        navController.navigate(LibrixRoutes.details(link.identifier)) {
+          launchSingleTop = true
+        }
+      }
+      is ArchiveDeepLink.SearchQuery -> {
+        if (link.query.isNotBlank()) {
+          searchVm.executeSearch(link.query)
+        }
+        navController.navigate(LibrixRoutes.SEARCH) {
+          launchSingleTop = true
+        }
+      }
+      is ArchiveDeepLink.WaybackUrl -> {
+        navController.navigate(LibrixRoutes.waybackWeb(link.archivedUrl, link.title)) {
+          launchSingleTop = true
+        }
+      }
+    }
+    onDeepLinkConsumed()
   }
   val floatingNavItems = remember {
     BottomNavTab.entries.map {
@@ -285,10 +319,10 @@ fun LibrixAppRoot(
         NavHost(
           navController = navController,
           startDestination = BottomNavTab.HOME.route,
-          enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 16 } },
+          enterTransition = { fadeIn(tween(240, easing = FastOutSlowInEasing)) + slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 14 } },
           exitTransition = { fadeOut(tween(180)) },
-          popEnterTransition = { fadeIn(tween(200)) + slideInHorizontally(tween(200)) { -it / 16 } },
-          popExitTransition = { fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { it / 16 } }
+          popEnterTransition = { fadeIn(tween(220, easing = FastOutSlowInEasing)) + slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 18 } },
+          popExitTransition = { fadeOut(tween(200)) + slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 14 } }
         ) {
           composable(BottomNavTab.HOME.route) {
             HomeScreen(
@@ -489,7 +523,33 @@ fun LibrixAppRoot(
             )
           }
 
-          composable(LibrixRoutes.AUDIO_PLAYER) {
+          composable(
+            route = LibrixRoutes.AUDIO_PLAYER,
+            enterTransition = {
+              slideInVertically(
+                animationSpec = tween(320, easing = FastOutSlowInEasing),
+                initialOffsetY = { it }
+              ) + fadeIn(tween(200))
+            },
+            exitTransition = {
+              slideOutVertically(
+                animationSpec = tween(280, easing = FastOutSlowInEasing),
+                targetOffsetY = { it }
+              ) + fadeOut(tween(200))
+            },
+            popEnterTransition = {
+              slideInVertically(
+                animationSpec = tween(300, easing = FastOutSlowInEasing),
+                initialOffsetY = { it }
+              )
+            },
+            popExitTransition = {
+              slideOutVertically(
+                animationSpec = tween(320, easing = FastOutSlowInEasing),
+                targetOffsetY = { it }
+              ) + fadeOut(tween(220))
+            }
+          ) {
             AudioPlayerScreen(
               mediaController = container.mediaController,
               libraryRepository = container.libraryRepository,
@@ -564,9 +624,25 @@ fun LibrixAppRoot(
               onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
               onOpenBrowserUrl = { url -> openExternalUrl(url) },
               onOpenCollection = { colId -> navController.navigate(LibrixRoutes.collection(colId)) },
+              onOpenUpload = { navController.navigate(LibrixRoutes.UPLOAD) },
+              onOpenWayback = { navigateTab(BottomNavTab.WAYBACK) },
               onRunSearch = { query, _ ->
                 searchVm.executeSearch(query)
                 navController.navigate(LibrixRoutes.SEARCH)
+              }
+            )
+          }
+
+          composable(LibrixRoutes.UPLOAD) {
+            UploadItemScreen(
+              authManager = container.authManager,
+              onBack = { navController.popBackStack() },
+              onOpenAccount = { navController.navigate(LibrixRoutes.ACCOUNT) },
+              onOpenBrowserUrl = { url -> openExternalUrl(url) },
+              onOpenUploadedItem = { id ->
+                navController.navigate(LibrixRoutes.details(id)) {
+                  popUpTo(LibrixRoutes.UPLOAD) { inclusive = true }
+                }
               }
             )
           }
@@ -620,6 +696,7 @@ fun LibrixAppRoot(
               FloatingBottomNavBar(
                 items = floatingNavItems,
                 selectedRoute = currentRoute,
+                showLabels = preferences.showNavLabels,
                 onSelect = { item ->
                   BottomNavTab.entries.firstOrNull { it.route == item.route }?.let { navigateTab(it) }
                 }

@@ -201,12 +201,16 @@ class LibraryRepository(
 
   /**
    * Explicit, user-initiated Sync Profile action triggered from the signed-in Profile screen.
-   * Pulls supported Internet Archive account favorites into local Favorites and merges cleanly.
+   * Performs two-way sync of supported Internet Archive account favorites:
+   * - Pulls remote IA favorites into local Favorites.
+   * - Pushes locally-created favorites and local collection items up to IA favorites (if not yet there).
+   * Note: Archive.org does not offer a public API for private named folders; those stay safe in local DB & Backup/Restore.
    */
-  suspend fun syncSupportedAccountFavorites(): AppResult<Int> {
+  suspend fun syncSupportedAccountFavorites(): AppResult<Pair<Int, Int>> {
     return when (val result = archiveRepository.fetchAccountFavorites()) {
       is AppResult.Success -> {
-        var added = 0
+        val remoteIds = result.data.map { it.identifier }.toSet()
+        var pulled = 0
         result.data.forEach { item ->
           if (!favoriteDao.isFavorite(item.identifier)) {
             favoriteDao.upsert(
@@ -220,11 +224,26 @@ class LibraryRepository(
                 thumbnailUrl = FormatUtils.thumbnailUrlFor(item.identifier)
               )
             )
-            added++
+            pulled++
+          }
+        }
+
+        // Collect all unique local favorite + local collection identifiers missing on Archive.org
+        val localFavIds = favoriteDao.getAllSnapshot().map { it.identifier }
+        val localColItemIds = collectionDao.getAllCollectionItemsSnapshot().map { it.identifier }
+        val toPush = (localFavIds + localColItemIds)
+          .distinct()
+          .filter { it.isNotBlank() && it !in remoteIds }
+          .take(30) // courteous rate cap per sync tap
+
+        var pushed = 0
+        toPush.forEach { id ->
+          if (archiveRepository.pushFavoriteToAccount(id)) {
+            pushed++
           }
         }
         settingsDataStore.setLastSyncTimestamp(System.currentTimeMillis())
-        AppResult.Success(added)
+        AppResult.Success(pulled to pushed)
       }
       is AppResult.Error -> result
       is AppResult.Loading -> AppResult.Loading

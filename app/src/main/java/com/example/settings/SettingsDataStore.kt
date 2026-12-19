@@ -79,6 +79,7 @@ class SettingsDataStore(private val context: Context) {
     val DNS_PROVIDER = stringPreferencesKey("dns_provider")
     val PREFER_IPV4 = booleanPreferencesKey("prefer_ipv4")
     val FAST_CACHE_MODE = booleanPreferencesKey("fast_cache_mode")
+    val SHOW_NAV_LABELS = booleanPreferencesKey("show_nav_labels")
   }
 
   val preferences: Flow<AppPreferences> = context.librixDataStore.data.map { p ->
@@ -134,7 +135,8 @@ class SettingsDataStore(private val context: Context) {
       readerHighlightsJson = p[Keys.READER_HIGHLIGHTS_JSON] ?: "{}",
       dnsProvider = DnsProvider.fromId(p[Keys.DNS_PROVIDER] ?: DnsProvider.CLOUDFLARE.id),
       preferIpv4 = p[Keys.PREFER_IPV4] ?: true,
-      fastCacheMode = p[Keys.FAST_CACHE_MODE] ?: true
+      fastCacheMode = p[Keys.FAST_CACHE_MODE] ?: true,
+      showNavLabels = p[Keys.SHOW_NAV_LABELS] ?: true
     )
   }
 
@@ -240,6 +242,7 @@ class SettingsDataStore(private val context: Context) {
   suspend fun setDnsProvider(provider: DnsProvider) = edit { it[Keys.DNS_PROVIDER] = provider.id }
   suspend fun setPreferIpv4(enabled: Boolean) = edit { it[Keys.PREFER_IPV4] = enabled }
   suspend fun setFastCacheMode(enabled: Boolean) = edit { it[Keys.FAST_CACHE_MODE] = enabled }
+  suspend fun setShowNavLabels(enabled: Boolean) = edit { it[Keys.SHOW_NAV_LABELS] = enabled }
 
   suspend fun restoreFromBackup(prefs: AppPreferences) {
     context.librixDataStore.edit { p ->
@@ -297,6 +300,7 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.DNS_PROVIDER] = prefs.dnsProvider.id
       p[Keys.PREFER_IPV4] = prefs.preferIpv4
       p[Keys.FAST_CACHE_MODE] = prefs.fastCacheMode
+      p[Keys.SHOW_NAV_LABELS] = prefs.showNavLabels
     }
   }
 

@@ -37,6 +37,13 @@ data class StorageStats(
   val databaseBytes: Long = 0L
 )
 
+sealed interface ProxyTestState {
+  data object Idle : ProxyTestState
+  data object Testing : ProxyTestState
+  data class Success(val latencyMs: Long) : ProxyTestState
+  data class Error(val message: String) : ProxyTestState
+}
+
 class SettingsViewModel(
   private val context: Context,
   private val settingsDataStore: SettingsDataStore,
@@ -51,6 +58,9 @@ class SettingsViewModel(
 
   private val _feedback = MutableStateFlow<String?>(null)
   val feedback: StateFlow<String?> = _feedback.asStateFlow()
+
+  private val _proxyTestState = MutableStateFlow<ProxyTestState>(ProxyTestState.Idle)
+  val proxyTestState: StateFlow<ProxyTestState> = _proxyTestState.asStateFlow()
 
   init {
     refreshStorageStats()
@@ -110,6 +120,7 @@ class SettingsViewModel(
   fun setItemSpacing(dp: Int) = viewModelScope.launch { settingsDataStore.setItemSpacing(dp) }
   fun setGridColumns(cols: Int) = viewModelScope.launch { settingsDataStore.setGridColumns(cols) }
   fun setLargeThumbnails(large: Boolean) = viewModelScope.launch { settingsDataStore.setLargeThumbnails(large) }
+  fun setShowNavLabels(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setShowNavLabels(enabled) }
   fun setUiTextScale(scale: Float) = viewModelScope.launch { settingsDataStore.setUiTextScale(scale) }
   fun setReaderFontSize(sp: Int) = viewModelScope.launch { settingsDataStore.setReaderFontSize(sp) }
   fun setReaderFontFamily(family: ReadingFontFamily) = viewModelScope.launch { settingsDataStore.setReaderFontFamily(family) }
@@ -180,24 +191,67 @@ class SettingsViewModel(
     username: String,
     password: String
   ) {
+    val cleanHost = host.trim()
     val parsedPort = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 8080
+    val config = ProxyConfig(
+      mode = mode,
+      host = cleanHost,
+      port = parsedPort,
+      username = username.trim(),
+      password = password
+    )
     viewModelScope.launch {
-      settingsDataStore.setProxySettings(mode, host, parsedPort, username, password)
-      NetworkModule.applyProxy(
-        ProxyConfig(
-          mode = mode,
-          host = host.trim(),
-          port = parsedPort,
-          username = username.trim(),
-          password = password
-        )
-      )
-      _feedback.value = if (mode == ProxyMode.NONE) {
-        "Proxy disabled."
+      settingsDataStore.setProxySettings(mode, cleanHost, parsedPort, username.trim(), password)
+      NetworkModule.applyProxy(config)
+      if (mode == ProxyMode.NONE) {
+        _proxyTestState.value = ProxyTestState.Idle
+        _feedback.value = "Proxy disabled."
       } else {
-        "${mode.label} proxy saved (${host.trim()}:$parsedPort)."
+        testProxyConnection(config)
       }
     }
+  }
+
+  fun testSavedProxyConnection() {
+    val prefs = preferences.value
+    val config = ProxyConfig(
+      mode = prefs.proxyMode,
+      host = prefs.proxyHost,
+      port = prefs.proxyPort,
+      username = prefs.proxyUsername,
+      password = prefs.proxyPassword
+    )
+    testProxyConnection(config)
+  }
+
+  private fun testProxyConnection(config: ProxyConfig) {
+    if (config.mode == ProxyMode.NONE) {
+      _proxyTestState.value = ProxyTestState.Idle
+      return
+    }
+    if (config.host.isBlank()) {
+      _proxyTestState.value = ProxyTestState.Error("Proxy host is empty.")
+      return
+    }
+    viewModelScope.launch {
+      _proxyTestState.value = ProxyTestState.Testing
+      val result = NetworkModule.testProxyConnection(config)
+      result.fold(
+        onSuccess = { ms ->
+          _proxyTestState.value = ProxyTestState.Success(ms)
+          _feedback.value = "${config.mode.label} proxy connected ($ms ms)."
+        },
+        onFailure = { err ->
+          val msg = err.message?.take(120) ?: "Connection failed."
+          _proxyTestState.value = ProxyTestState.Error(msg)
+          _feedback.value = "Proxy test failed: $msg"
+        }
+      )
+    }
+  }
+
+  fun clearProxyTestState() {
+    _proxyTestState.value = ProxyTestState.Idle
   }
 
   fun selectAppIcon(variant: AppIconVariant) {

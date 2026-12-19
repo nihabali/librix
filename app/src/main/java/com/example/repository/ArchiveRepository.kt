@@ -11,9 +11,12 @@ import com.example.domain.model.WaybackAvailability
 import com.example.domain.model.WaybackSnapshot
 import com.example.network.ArchiveApiService
 import com.example.network.ArchiveResponseParser
+import com.example.network.NetworkModule
+import com.example.network.PersistentFeedCache
 import com.example.network.SearchPageResult
 import com.example.network.WaybackCdxApiService
 import com.example.network.safeString
+import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
@@ -38,10 +41,11 @@ private data class CacheEntry<T>(val data: T, val storedAtMs: Long)
 class ArchiveRepository(
   private val api: ArchiveApiService,
   private val waybackCdxApi: WaybackCdxApiService,
-  private val authManager: ArchiveAuthManager
+  private val authManager: ArchiveAuthManager,
+  private val diskCache: PersistentFeedCache? = null
 ) {
 
-  private val cacheTtlMs = 5L * 60L * 1000L // 5 minutes
+  private val cacheTtlMs = 30L * 60L * 1000L // 30 minutes in-memory, 7 days on disk
   private val homeFeedCache = ConcurrentHashMap<String, CacheEntry<HomeFeedData>>()
   private val queryCache = ConcurrentHashMap<String, CacheEntry<SearchPageResult>>()
   private val metadataCache = ConcurrentHashMap<String, CacheEntry<ItemMetadata>>()
@@ -50,6 +54,7 @@ class ArchiveRepository(
     homeFeedCache.clear()
     queryCache.clear()
     metadataCache.clear()
+    diskCache?.clear()
   }
 
   fun buildLuceneQuery(filter: SearchFilter): String {
@@ -95,11 +100,26 @@ class ArchiveRepository(
   suspend fun search(
     filter: SearchFilter,
     page: Int = 1,
-    rows: Int = 24
+    rows: Int = 24,
+    bypassCache: Boolean = false
   ): AppResult<SearchPageResult> = withContext(Dispatchers.IO) {
+    val lucene = buildLuceneQuery(filter)
+    val sortKey = filter.sort.apiSort
+    val cacheKey = "search|$lucene|$sortKey|$rows|$page|${filter.publicOnly}"
+    if (!bypassCache) {
+      queryCache[cacheKey]?.takeIf { System.currentTimeMillis() - it.storedAtMs < cacheTtlMs }?.let {
+        return@withContext AppResult.Success(it.data)
+      }
+      diskCache?.read(cacheKey)?.let { raw ->
+        runCatching { ArchiveResponseParser.parseSearchResponse(raw, excludeRestricted = filter.publicOnly) }
+          .getOrNull()?.let { parsed ->
+            queryCache[cacheKey] = CacheEntry(parsed, System.currentTimeMillis())
+            return@withContext AppResult.Success(parsed)
+          }
+      }
+    }
     runCatching {
-      val lucene = buildLuceneQuery(filter)
-      val sortList = if (filter.sort.apiSort.isNotBlank()) listOf(filter.sort.apiSort) else emptyList()
+      val sortList = if (sortKey.isNotBlank()) listOf(sortKey) else emptyList()
       val response = api.advancedSearch(
         query = lucene,
         sort = sortList,
@@ -110,7 +130,10 @@ class ArchiveRepository(
         throw IOException("Internet Archive search returned HTTP ${response.code()}")
       }
       val body = response.body()?.safeString().orEmpty()
-      ArchiveResponseParser.parseSearchResponse(body, excludeRestricted = filter.publicOnly)
+      val parsed = ArchiveResponseParser.parseSearchResponse(body, excludeRestricted = filter.publicOnly)
+      queryCache[cacheKey] = CacheEntry(parsed, System.currentTimeMillis())
+      if (parsed.items.isNotEmpty()) diskCache?.write(cacheKey, body)
+      parsed
     }.fold(
       onSuccess = { AppResult.Success(it) },
       onFailure = { AppResult.Error(friendlyError(it), it) }
@@ -125,11 +148,20 @@ class ArchiveRepository(
     excludeRestricted: Boolean = true,
     bypassCache: Boolean = false
   ): AppResult<SearchPageResult> = withContext(Dispatchers.IO) {
-    val cacheKey = "$luceneQuery|$sort|$rows|$page|$excludeRestricted"
+    val cacheKey = "raw|$luceneQuery|$sort|$rows|$page|$excludeRestricted"
     if (!bypassCache) {
       val hit = queryCache[cacheKey]
       if (hit != null && System.currentTimeMillis() - hit.storedAtMs < cacheTtlMs) {
         return@withContext AppResult.Success(hit.data)
+      }
+      diskCache?.read(cacheKey)?.let { raw ->
+        runCatching { ArchiveResponseParser.parseSearchResponse(raw, excludeRestricted = excludeRestricted) }
+          .getOrNull()?.let { parsed ->
+            if (parsed.items.isNotEmpty()) {
+              queryCache[cacheKey] = CacheEntry(parsed, System.currentTimeMillis())
+              return@withContext AppResult.Success(parsed)
+            }
+          }
       }
     }
     runCatching {
@@ -146,6 +178,7 @@ class ArchiveRepository(
       val body = response.body()?.safeString().orEmpty()
       val parsed = ArchiveResponseParser.parseSearchResponse(body, excludeRestricted = excludeRestricted)
       queryCache[cacheKey] = CacheEntry(parsed, System.currentTimeMillis())
+      if (parsed.items.isNotEmpty()) diskCache?.write(cacheKey, body)
       parsed
     }.fold(
       onSuccess = { AppResult.Success(it) },
@@ -345,10 +378,18 @@ class ArchiveRepository(
 
   suspend fun getItemMetadata(identifier: String, bypassCache: Boolean = false): AppResult<ItemMetadata> =
     withContext(Dispatchers.IO) {
+      val diskKey = "meta|$identifier"
       if (!bypassCache) {
         val hit = metadataCache[identifier]
         if (hit != null && System.currentTimeMillis() - hit.storedAtMs < cacheTtlMs) {
           return@withContext AppResult.Success(hit.data)
+        }
+        diskCache?.read(diskKey)?.let { raw ->
+          runCatching { ArchiveResponseParser.parseItemMetadata(identifier, raw) }
+            .getOrNull()?.let { parsed ->
+              metadataCache[identifier] = CacheEntry(parsed, System.currentTimeMillis())
+              return@withContext AppResult.Success(parsed)
+            }
         }
       }
       runCatching {
@@ -359,6 +400,7 @@ class ArchiveRepository(
         val body = response.body()?.safeString().orEmpty()
         val parsed = ArchiveResponseParser.parseItemMetadata(identifier, body)
         metadataCache[identifier] = CacheEntry(parsed, System.currentTimeMillis())
+        diskCache?.write(diskKey, body)
         parsed
       }.fold(
         onSuccess = { AppResult.Success(it) },
@@ -413,12 +455,32 @@ class ArchiveRepository(
           throw IOException("Unable to load Internet Archive favorites (HTTP ${response.code()})")
         }
         val raw = response.body()?.safeString().orEmpty()
-        ArchiveResponseParser.parseUserBookmarksIdentifiers(raw)
+        val parsed = ArchiveResponseParser.parseUserBookmarksIdentifiers(raw)
+        parsed
       }.fold(
         onSuccess = { AppResult.Success(it) },
         onFailure = { AppResult.Error(friendlyError(it), it) }
       )
     }
+
+  /**
+   * Attempts to add an item identifier to the signed-in user's Internet Archive Favorites/Bookmarks
+   * using their active session cookies via bookmarks.php.
+   */
+  suspend fun pushFavoriteToAccount(identifier: String): Boolean = withContext(Dispatchers.IO) {
+    val cookie = authManager.getEncryptedCookieHeader() ?: return@withContext false
+    runCatching {
+      val encoded = java.net.URLEncoder.encode(identifier.trim(), "UTF-8")
+      val req = Request.Builder()
+        .url("https://archive.org/bookmarks.php?add_bookmark=1&identifier=$encoded&output=json")
+        .header("Cookie", cookie)
+        .get()
+        .build()
+      NetworkModule.okHttpClient.newCall(req).execute().use { resp ->
+        resp.isSuccessful
+      }
+    }.getOrDefault(false)
+  }
 
   suspend fun fetchAccountUploads(emailOrUsername: String): AppResult<List<ArchiveItem>> =
     withContext(Dispatchers.IO) {

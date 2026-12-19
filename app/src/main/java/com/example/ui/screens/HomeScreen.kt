@@ -80,6 +80,7 @@ import com.example.ui.components.ArchiveItemCard
 import com.example.ui.components.ArchiveLinksSheet
 import com.example.ui.components.ArchiveThumbnail
 import com.example.ui.components.ErrorStateView
+import com.example.ui.components.LoadMoreFooterButton
 import com.example.ui.components.LoadingStateView
 import com.example.ui.viewmodel.HomeViewModel
 
@@ -106,21 +107,6 @@ fun HomeScreen(
 
   val isGrid = preferences.viewMode.isGrid
   val listState = rememberLazyListState()
-
-  // Trigger infinite scroll for Top Collections when near the bottom of Home
-  val shouldLoadMoreCollections by remember {
-    derivedStateOf {
-      val info = listState.layoutInfo
-      val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-      val total = info.totalItemsCount
-      total > 4 && lastVisible >= total - 4
-    }
-  }
-  LaunchedEffect(shouldLoadMoreCollections, uiState.canLoadMoreCollections, uiState.isLoadingMoreCollections) {
-    if (shouldLoadMoreCollections && uiState.canLoadMoreCollections && !uiState.isLoadingMoreCollections) {
-      viewModel.loadMoreTopCollections()
-    }
-  }
 
   var showArchiveLinks by remember { mutableStateOf(false) }
 
@@ -486,23 +472,15 @@ fun HomeScreen(
         }
       }
 
-      if (uiState.isLoadingMoreCollections) {
-        item(key = "top_collections_loading_more", contentType = "spinner") {
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(vertical = 16.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            CircularProgressIndicator(strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(
-              text = "Loading more collections…",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-          }
+      if (uiState.topCollections.isNotEmpty() && (uiState.canLoadMoreCollections || uiState.isLoadingMoreCollections)) {
+        item(key = "top_collections_load_more", contentType = "load_more") {
+          LoadMoreFooterButton(
+            isLoading = uiState.isLoadingMoreCollections,
+            loadedCount = uiState.topCollections.size,
+            totalCount = 0,
+            onClick = { viewModel.loadMoreTopCollections() },
+            modifier = Modifier.padding(horizontal = 16.dp)
+          )
         }
       }
     }
