@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +63,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -401,21 +409,101 @@ fun LoadingStateView(
   message: String = "Fetching from Internet Archive…",
   modifier: Modifier = Modifier
 ) {
+  val transition = rememberInfiniteTransition(label = "librix_shimmer")
+  val translateX by transition.animateFloat(
+    initialValue = -600f,
+    targetValue = 1600f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 1250, easing = LinearEasing),
+      repeatMode = RepeatMode.Restart
+    ),
+    label = "shimmer_x"
+  )
+
+  val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh
+  val highlightColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f)
+  val shimmerBrush = Brush.linearGradient(
+    colors = listOf(baseColor, highlightColor, baseColor),
+    start = Offset(x = translateX - 360f, y = 0f),
+    end = Offset(x = translateX, y = 260f)
+  )
+
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .padding(32.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.Center
+      .padding(horizontal = 16.dp, vertical = 12.dp)
+      .testTag("loading_shimmer_view"),
+    verticalArrangement = Arrangement.spacedBy(16.dp)
   ) {
-    CircularProgressIndicator()
-    Spacer(Modifier.height(14.dp))
-    Text(
-      text = message,
-      style = MaterialTheme.typography.bodyMedium,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      textAlign = TextAlign.Center
-    )
+    repeat(3) { index ->
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(16.dp))
+          .background(MaterialTheme.colorScheme.surfaceContainerLow)
+      ) {
+        // YouTube-style 16:9 media thumbnail skeleton
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(16f / 9f)
+            .background(shimmerBrush)
+        )
+        // Avatar + Title + Subtitle skeleton row
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          Box(
+            modifier = Modifier
+              .size(40.dp)
+              .clip(CircleShape)
+              .background(shimmerBrush)
+          )
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+          ) {
+            Box(
+              modifier = Modifier
+                .fillMaxWidth(if (index % 2 == 0) 0.92f else 0.78f)
+                .height(14.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(shimmerBrush)
+            )
+            Box(
+              modifier = Modifier
+                .fillMaxWidth(if (index % 2 == 0) 0.56f else 0.64f)
+                .height(11.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(shimmerBrush)
+            )
+          }
+          Box(
+            modifier = Modifier
+              .width(42.dp)
+              .height(22.dp)
+              .clip(RoundedCornerShape(6.dp))
+              .background(shimmerBrush)
+          )
+        }
+      }
+    }
+
+    if (message.isNotBlank()) {
+      Text(
+        text = message,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(top = 4.dp)
+      )
+    }
   }
 }
 

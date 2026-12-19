@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sync
@@ -228,10 +229,14 @@ fun AccountScreen(
                 Text("Browser Handoff Sign-In (archive.org)")
               }
 
-              TextButton(
+              OutlinedButton(
                 onClick = { onOpenBrowserUrl(ExternalLinksConfig.INTERNET_ARCHIVE_REGISTER) },
-                modifier = Modifier.align(Alignment.End)
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("account_create_btn")
               ) {
+                Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
                 Text("Create an Internet Archive Account")
               }
             }
