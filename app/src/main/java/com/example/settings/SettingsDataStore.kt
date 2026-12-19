@@ -27,6 +27,7 @@ class SettingsDataStore(private val context: Context) {
   private object Keys {
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+    val MONOCHROME_MODE = booleanPreferencesKey("monochrome_mode")
     val COLOR_PALETTE = stringPreferencesKey("color_palette")
     val ACCENT_OVERRIDE = longPreferencesKey("accent_override")
     val HAS_ACCENT_OVERRIDE = booleanPreferencesKey("has_accent_override")
@@ -60,6 +61,7 @@ class SettingsDataStore(private val context: Context) {
     AppPreferences(
       themeMode = ThemeMode.fromId(p[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.id),
       dynamicColor = p[Keys.DYNAMIC_COLOR] ?: false,
+      monochromeMode = p[Keys.MONOCHROME_MODE] ?: false,
       colorPalette = ColorPalettePreset.fromId(p[Keys.COLOR_PALETTE] ?: ColorPalettePreset.ARCHIVAL_NAVY.id),
       accentOverrideHex = if (hasAccent) p[Keys.ACCENT_OVERRIDE] else null,
       viewMode = ViewMode.fromId(p[Keys.VIEW_MODE] ?: ViewMode.STANDARD_CARD.id),
@@ -91,10 +93,27 @@ class SettingsDataStore(private val context: Context) {
   suspend fun getCurrent(): AppPreferences = preferences.first()
 
   suspend fun setThemeMode(mode: ThemeMode) = edit { it[Keys.THEME_MODE] = mode.id }
-  suspend fun setDynamicColor(enabled: Boolean) = edit { it[Keys.DYNAMIC_COLOR] = enabled }
+  suspend fun setDynamicColor(enabled: Boolean) = edit {
+    it[Keys.DYNAMIC_COLOR] = enabled
+    if (enabled) it[Keys.MONOCHROME_MODE] = false
+  }
+  suspend fun setMonochromeMode(enabled: Boolean) = edit {
+    it[Keys.MONOCHROME_MODE] = enabled
+    if (enabled) {
+      it[Keys.DYNAMIC_COLOR] = false
+      it[Keys.HAS_ACCENT_OVERRIDE] = false
+      it[Keys.COLOR_PALETTE] = ColorPalettePreset.MONOCHROME.id
+    } else if (it[Keys.COLOR_PALETTE] == ColorPalettePreset.MONOCHROME.id) {
+      it[Keys.COLOR_PALETTE] = ColorPalettePreset.ARCHIVAL_NAVY.id
+    }
+  }
   suspend fun setColorPalette(preset: ColorPalettePreset) = edit {
     it[Keys.COLOR_PALETTE] = preset.id
     it[Keys.HAS_ACCENT_OVERRIDE] = false
+    it[Keys.MONOCHROME_MODE] = (preset == ColorPalettePreset.MONOCHROME)
+    if (preset == ColorPalettePreset.MONOCHROME) {
+      it[Keys.DYNAMIC_COLOR] = false
+    }
   }
 
   suspend fun setAccentOverride(hex: Long?) = edit {
@@ -103,6 +122,7 @@ class SettingsDataStore(private val context: Context) {
     } else {
       it[Keys.ACCENT_OVERRIDE] = hex
       it[Keys.HAS_ACCENT_OVERRIDE] = true
+      it[Keys.MONOCHROME_MODE] = false
     }
   }
 
@@ -136,6 +156,7 @@ class SettingsDataStore(private val context: Context) {
     context.librixDataStore.edit { p ->
       p[Keys.THEME_MODE] = prefs.themeMode.id
       p[Keys.DYNAMIC_COLOR] = prefs.dynamicColor
+      p[Keys.MONOCHROME_MODE] = prefs.monochromeMode
       p[Keys.COLOR_PALETTE] = prefs.colorPalette.id
       if (prefs.accentOverrideHex != null) {
         p[Keys.ACCENT_OVERRIDE] = prefs.accentOverrideHex

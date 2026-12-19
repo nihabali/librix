@@ -80,6 +80,7 @@ class SettingsViewModel(
 
   fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settingsDataStore.setThemeMode(mode) }
   fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setDynamicColor(enabled) }
+  fun setMonochromeMode(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setMonochromeMode(enabled) }
   fun setColorPalette(preset: ColorPalettePreset) = viewModelScope.launch { settingsDataStore.setColorPalette(preset) }
   fun setAccentOverride(hex: Long?) = viewModelScope.launch { settingsDataStore.setAccentOverride(hex) }
   fun setViewMode(mode: ViewMode) = viewModelScope.launch { settingsDataStore.setViewMode(mode) }

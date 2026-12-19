@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import com.example.domain.model.AppPreferences
+import com.example.domain.model.ColorPalettePreset
 import com.example.domain.model.ThemeMode
 
 @Composable
@@ -26,7 +27,76 @@ fun LibrixTheme(
     ThemeMode.DARK -> true
   }
 
-  val colorScheme: ColorScheme = if (
+  val isMonochrome = preferences.monochromeMode ||
+    (!preferences.dynamicColor && preferences.accentOverrideHex == null && preferences.colorPalette == ColorPalettePreset.MONOCHROME)
+
+  val colorScheme: ColorScheme = if (isMonochrome) {
+    if (darkTheme) {
+      darkColorScheme(
+        primary = Color(0xFFFFFFFF),
+        onPrimary = Color(0xFF000000),
+        primaryContainer = Color(0xFF2B2B2B),
+        onPrimaryContainer = Color(0xFFFFFFFF),
+        secondary = Color(0xFFD0D0D0),
+        onSecondary = Color(0xFF000000),
+        secondaryContainer = Color(0xFF262626),
+        onSecondaryContainer = Color(0xFFF0F0F0),
+        tertiary = Color(0xFFA8A8A8),
+        onTertiary = Color(0xFF000000),
+        tertiaryContainer = Color(0xFF222222),
+        onTertiaryContainer = Color(0xFFE6E6E6),
+        background = Color(0xFF000000),
+        onBackground = Color(0xFFF5F5F5),
+        surface = Color(0xFF000000),
+        onSurface = Color(0xFFF5F5F5),
+        surfaceVariant = Color(0xFF141414),
+        onSurfaceVariant = Color(0xFFB3B3B3),
+        surfaceContainerLowest = Color(0xFF000000),
+        surfaceContainerLow = Color(0xFF0E0E0E),
+        surfaceContainer = Color(0xFF171717),
+        surfaceContainerHigh = Color(0xFF222222),
+        surfaceContainerHighest = Color(0xFF2E2E2E),
+        outline = Color(0xFF525252),
+        outlineVariant = Color(0xFF2B2B2B),
+        error = Color(0xFFE0E0E0),
+        onError = Color(0xFF000000),
+        errorContainer = Color(0xFF2B2B2B),
+        onErrorContainer = Color(0xFFF5F5F5)
+      )
+    } else {
+      lightColorScheme(
+        primary = Color(0xFF111111),
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = Color(0xFFE3E3E3),
+        onPrimaryContainer = Color(0xFF111111),
+        secondary = Color(0xFF444444),
+        onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFEBEBEB),
+        onSecondaryContainer = Color(0xFF1A1A1A),
+        tertiary = Color(0xFF666666),
+        onTertiary = Color(0xFFFFFFFF),
+        tertiaryContainer = Color(0xFFEEEEEE),
+        onTertiaryContainer = Color(0xFF1E1E1E),
+        background = Color(0xFFFFFFFF),
+        onBackground = Color(0xFF111111),
+        surface = Color(0xFFFFFFFF),
+        onSurface = Color(0xFF111111),
+        surfaceVariant = Color(0xFFF2F2F2),
+        onSurfaceVariant = Color(0xFF525252),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF7F7F7),
+        surfaceContainer = Color(0xFFF2F2F2),
+        surfaceContainerHigh = Color(0xFFE8E8E8),
+        surfaceContainerHighest = Color(0xFFDCDCDC),
+        outline = Color(0xFF8C8C8C),
+        outlineVariant = Color(0xFFDCDCDC),
+        error = Color(0xFF262626),
+        onError = Color(0xFFFFFFFF),
+        errorContainer = Color(0xFFE5E5E5),
+        onErrorContainer = Color(0xFF111111)
+      )
+    }
+  } else if (
     preferences.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
   ) {
     val context = LocalContext.current

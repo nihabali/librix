@@ -21,7 +21,8 @@ enum class ColorPalettePreset(
   WARM_PARCHMENT("warm_parchment", "Warm Folio", 0xFF6B4423, 0xFF8C5E35, 0xFF3E6B52),
   MIDNIGHT_GOLD("midnight_gold", "Obsidian Gold", 0xFF273447, 0xFFB8862D, 0xFF4A6B82),
   BOTANICAL_SAGE("botanical_sage", "Botanical Sage", 0xFF244D42, 0xFF8A6D3B, 0xFF3A5A78),
-  CRIMSON_CODEX("crimson_codex", "Crimson Codex", 0xFF6E2630, 0xFF9B7132, 0xFF2B4C65);
+  CRIMSON_CODEX("crimson_codex", "Crimson Codex", 0xFF6E2630, 0xFF9B7132, 0xFF2B4C65),
+  MONOCHROME("monochrome", "Monochrome", 0xFF141414, 0xFF525252, 0xFF737373);
 
   companion object {
     fun fromId(id: String): ColorPalettePreset =
@@ -94,6 +95,7 @@ data class UserAccount(
 data class AppPreferences(
   val themeMode: ThemeMode = ThemeMode.SYSTEM,
   val dynamicColor: Boolean = false,
+  val monochromeMode: Boolean = false,
   val colorPalette: ColorPalettePreset = ColorPalettePreset.ARCHIVAL_NAVY,
   val accentOverrideHex: Long? = null,
   val viewMode: ViewMode = ViewMode.STANDARD_CARD,

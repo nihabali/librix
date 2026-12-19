@@ -155,15 +155,24 @@ fun SettingsScreen(
             )
           }
 
+          SettingSwitchRow(
+            title = "Monochrome Color (Black & White)",
+            subtitle = "Render the entire theme in pure black & white",
+            checked = prefs.monochromeMode,
+            onCheckedChange = { viewModel.setMonochromeMode(it) }
+          )
+
           Text("Preset Color Palette", style = MaterialTheme.typography.labelLarge)
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(ColorPalettePreset.entries) { preset ->
+              val isSelected = if (preset == ColorPalettePreset.MONOCHROME) {
+                prefs.monochromeMode || (!prefs.dynamicColor && prefs.colorPalette == preset && prefs.accentOverrideHex == null)
+              } else {
+                !prefs.dynamicColor && !prefs.monochromeMode && prefs.colorPalette == preset && prefs.accentOverrideHex == null
+              }
               FilterChip(
-                selected = !prefs.dynamicColor && prefs.colorPalette == preset && prefs.accentOverrideHex == null,
-                onClick = {
-                  viewModel.setDynamicColor(false)
-                  viewModel.setColorPalette(preset)
-                },
+                selected = isSelected,
+                onClick = { viewModel.setColorPalette(preset) },
                 label = { Text(preset.label) }
               )
             }
@@ -172,7 +181,7 @@ fun SettingsScreen(
           Text("Accent Color", style = MaterialTheme.typography.labelLarge)
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AccentColorOptions.forEach { hex ->
-              val selected = prefs.accentOverrideHex == hex
+              val selected = !prefs.monochromeMode && prefs.accentOverrideHex == hex
               Box(
                 modifier = Modifier
                   .minimumInteractiveComponentSize()

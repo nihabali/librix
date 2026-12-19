@@ -1,0 +1,257 @@
+name: Librix Android Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version name (e.g. 1.0.0 or 1.1.0-beta.1)'
+        required: true
+        type: string
+        default: '1.0.0-beta.1'
+      version_code:
+        description: 'Version code (integer, increase for every release, e.g. 1, 2, 3)'
+        required: true
+        type: string
+        default: '2'
+      release_channel:
+        description: 'Release type (beta = Pre-release, stable = Standard Latest Release)'
+        required: true
+        type: choice
+        options:
+          - beta
+          - stable
+        default: 'beta'
+      release_notes:
+        description: 'Custom release notes (optional)'
+        required: false
+        type: string
+        default: ''
+      draft:
+        description: 'Save as draft instead of publishing immediately'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish APKs (arm64-v8a, armeabi-v7a, universal)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION_NAME: ${{ github.event.inputs.version_name }}
+          INPUT_VERSION_CODE: ${{ github.event.inputs.version_code }}
+          INPUT_CHANNEL: ${{ github.event.inputs.release_channel }}
+          INPUT_NOTES: ${{ github.event.inputs.release_notes }}
+          INPUT_DRAFT: ${{ github.event.inputs.draft }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            RAW_VERSION="${INPUT_VERSION_NAME#v}"
+            VERSION_CODE="$INPUT_VERSION_CODE"
+            CHANNEL="$INPUT_CHANNEL"
+            IS_DRAFT="$INPUT_DRAFT"
+            NOTES="$INPUT_NOTES"
+          else
+            RAW_VERSION="${REF_NAME#v}"
+            VERSION_CODE="$((100 + RUN_NUMBER))"
+            LOWER_TAG="$(echo "$RAW_VERSION" | tr '[:upper:]' '[:lower:]')"
+            if echo "$LOWER_TAG" | grep -Eq '(alpha|beta|rc|pre|nightly|dev)'; then
+              CHANNEL="beta"
+            else
+              CHANNEL="stable"
+            fi
+            IS_DRAFT="false"
+            NOTES=""
+          fi
+
+          if ! echo "$RAW_VERSION" | grep -Eq '^[0-9A-Za-z._-]+$'; then
+            echo "::error::Invalid version_name '$RAW_VERSION'. Use letters, numbers, dots, underscores, or hyphens only."
+            exit 1
+          fi
+
+          if ! echo "$VERSION_CODE" | grep -Eq '^[0-9]+$'; then
+            echo "::error::Invalid version_code '$VERSION_CODE'. Must be a positive integer."
+            exit 1
+          fi
+
+          TAG_NAME="v${RAW_VERSION}"
+          if [ "$CHANNEL" = "beta" ]; then
+            IS_PRERELEASE="true"
+            MAKE_LATEST="false"
+            RELEASE_TITLE="Librix ${TAG_NAME} (Beta)"
+          else
+            IS_PRERELEASE="false"
+            MAKE_LATEST="true"
+            RELEASE_TITLE="Librix ${TAG_NAME}"
+          fi
+
+          {
+            echo "version_name=${RAW_VERSION}"
+            echo "version_code=${VERSION_CODE}"
+            echo "tag_name=${TAG_NAME}"
+            echo "channel=${CHANNEL}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+            echo "make_latest=${MAKE_LATEST}"
+            echo "is_draft=${IS_DRAFT}"
+            echo "release_title=${RELEASE_TITLE}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### ${RELEASE_TITLE}"
+            if [ -n "$NOTES" ]; then
+              echo ""
+              echo "$NOTES"
+            fi
+            echo ""
+            echo "#### APK Download Guide"
+            echo "- **\`Librix-${TAG_NAME}-arm64-v8a.apk\`** — Best for most modern 64-bit Android phones & tablets (smallest & fastest)."
+            echo "- **\`Librix-${TAG_NAME}-armeabi-v7a.apk\`** — For older 32-bit Android devices."
+            echo "- **\`Librix-${TAG_NAME}-universal.apk\`** — Works on all devices if you are unsure of your CPU architecture."
+            echo ""
+            echo "Verify file integrity using \`SHA256SUMS.txt\`."
+          } > "$RUNNER_TEMP/release_notes.md"
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 37 & Build-Tools
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Build APKs (arm64-v8a, armeabi-v7a, universal)
+        id: build
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Using release signing keystore from GitHub Secrets."
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/my-upload-key.jks"
+            export KEYSTORE_PATH="$RUNNER_TEMP/my-upload-key.jks"
+            ./gradlew :app:assembleRelease \
+              -PenableAbiSplits=true \
+              -PappVersionName="$VERSION_NAME" \
+              -PappVersionCode="$VERSION_CODE" \
+              --stacktrace
+            echo "build_variant=release" >> "$GITHUB_OUTPUT"
+            echo "signed_with=release keystore" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Release keystore secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not configured yet. Falling back to debug-signed APKs for testing."
+            if [ ! -f debug.keystore ]; then
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            ./gradlew :app:assembleDebug \
+              -PenableAbiSplits=true \
+              -PappVersionName="$VERSION_NAME" \
+              -PappVersionCode="$VERSION_CODE" \
+              --stacktrace
+            echo "build_variant=debug" >> "$GITHUB_OUTPUT"
+            echo "signed_with=temporary debug key" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare release APK assets & checksums
+        env:
+          TAG_NAME: ${{ steps.meta.outputs.tag_name }}
+          VARIANT: ${{ steps.build.outputs.build_variant }}
+        run: |
+          set -euo pipefail
+          APK_DIR="app/build/outputs/apk/${VARIANT}"
+          OUT_DIR="release-apks"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
+
+          echo "Generated APKs in ${APK_DIR}:"
+          ls -lh "$APK_DIR"
+
+          find_and_copy() {
+            local pattern="$1"
+            local dest_name="$2"
+            local match
+            match="$(find "$APK_DIR" -maxdepth 1 -type f -name "$pattern" | head -n 1 || true)"
+            if [ -z "$match" ]; then
+              echo "::error::Expected APK matching '${pattern}' not found in ${APK_DIR}"
+              exit 1
+            fi
+            cp "$match" "${OUT_DIR}/${dest_name}"
+          }
+
+          find_and_copy "*arm64-v8a*.apk" "Librix-${TAG_NAME}-arm64-v8a.apk"
+          find_and_copy "*armeabi-v7a*.apk" "Librix-${TAG_NAME}-armeabi-v7a.apk"
+          find_and_copy "*universal*.apk" "Librix-${TAG_NAME}-universal.apk"
+
+          (
+            cd "$OUT_DIR"
+            sha256sum *.apk > SHA256SUMS.txt
+          )
+
+          echo "Prepared assets:"
+          ls -lh "$OUT_DIR"
+
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/my-upload-key.jks"
+
+      - name: Note signing type in release notes
+        env:
+          SIGNED_WITH: ${{ steps.build.outputs.signed_with }}
+        run: |
+          {
+            echo ""
+            echo "_Build signed with: ${SIGNED_WITH}_"
+          } >> "$RUNNER_TEMP/release_notes.md"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: ${{ steps.meta.outputs.release_title }}
+          body_path: ${{ runner.temp }}/release_notes.md
+          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
+          make_latest: ${{ steps.meta.outputs.make_latest }}
+          draft: ${{ steps.meta.outputs.is_draft == 'true' }}
+          generate_release_notes: true
+          target_commitish: ${{ github.sha }}
+          files: release-apks/*

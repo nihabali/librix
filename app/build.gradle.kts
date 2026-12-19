@@ -16,8 +16,10 @@ android {
     applicationId = "com.aistudio.librix.kxmpzq"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val ciVersionCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull()
+    val ciVersionName = project.findProperty("appVersionName")?.toString()?.takeIf { it.isNotBlank() }
+    versionCode = ciVersionCode ?: 1
+    versionName = ciVersionName ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -67,6 +69,16 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+  if (project.hasProperty("enableAbiSplits")) {
+    splits {
+      abi {
+        isEnable = true
+        reset()
+        include("armeabi-v7a", "arm64-v8a")
+        isUniversalApk = true
+      }
+    }
   }
 }
 

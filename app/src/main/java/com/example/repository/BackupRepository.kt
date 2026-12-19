@@ -414,6 +414,7 @@ class BackupRepository(
         val restored = AppPreferences(
           themeMode = ThemeMode.fromId(p.optString("themeMode", "system")),
           dynamicColor = p.optBoolean("dynamicColor", false),
+          monochromeMode = p.optBoolean("monochromeMode", false),
           colorPalette = ColorPalettePreset.fromId(p.optString("colorPalette", "archival_navy")),
           accentOverrideHex = if (p.has("accentOverrideHex")) p.optLong("accentOverrideHex") else null,
           viewMode = ViewMode.fromId(p.optString("viewMode", "standard")),
@@ -575,6 +576,7 @@ class BackupRepository(
       root.put("preferences", JSONObject().apply {
         put("themeMode", prefs.themeMode.id)
         put("dynamicColor", prefs.dynamicColor)
+        put("monochromeMode", prefs.monochromeMode)
         put("colorPalette", prefs.colorPalette.id)
         prefs.accentOverrideHex?.let { put("accentOverrideHex", it) }
         put("viewMode", prefs.viewMode.id)
