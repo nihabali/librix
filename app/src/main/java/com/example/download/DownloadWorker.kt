@@ -92,8 +92,29 @@ class DownloadWorker(
 
       // Try multi-threaded Range download when threads > 1, fresh file, and known large size (> 2 MB)
       val threads = prefs.downloadThreads.coerceIn(1, 4)
+      val categoryHint = DownloadCategory.classify(task.fileName.substringAfterLast('/'), task.format)
+      val destHint = when {
+        !prefs.downloadTreeUri.isNullOrBlank() -> "Custom Folder (${categoryHint.folderName})"
+        prefs.saveToPublicDownloads -> "Downloads/Librix/${categoryHint.folderName}"
+        else -> "App Private Storage"
+      }
+      val startedAtMs = System.currentTimeMillis()
       var finalTotalBytes = task.totalBytes
       var supportsRange = task.supportsRange
+
+      DownloadRuntimeRegistry.update(
+        DownloadLiveStats(
+          taskId = taskId,
+          activeThreads = 1,
+          maxThreads = threads,
+          supportsRange = supportsRange,
+          retryAttempt = runAttemptCount,
+          maxRetries = prefs.downloadMaxRetries,
+          destinationHint = destHint,
+          categoryLabel = categoryHint.label,
+          startedAtMs = startedAtMs
+        )
+      )
 
       val usedParallel = if (threads > 1 && existingBytes == 0L) {
         val probe = probeRemoteFile(task.downloadUrl)
@@ -226,6 +247,21 @@ class DownloadWorker(
                       updatedAt = now
                     )
                   )
+                  DownloadRuntimeRegistry.update(
+                    DownloadLiveStats(
+                      taskId = taskId,
+                      activeThreads = 1,
+                      maxThreads = threads,
+                      supportsRange = supportsRange,
+                      retryAttempt = runAttemptCount,
+                      maxRetries = prefs.downloadMaxRetries,
+                      speedBytesPerSec = speed,
+                      etaSeconds = remaining,
+                      destinationHint = destHint,
+                      categoryLabel = categoryHint.label,
+                      startedAtMs = startedAtMs
+                    )
+                  )
 
                   if (prefs.downloadNotifications) {
                     val pct = if (finalTotalBytes > 0L) ((downloaded * 100) / finalTotalBytes).toInt() else -1
@@ -274,6 +310,7 @@ class DownloadWorker(
           updatedAt = System.currentTimeMillis()
         )
       )
+      DownloadRuntimeRegistry.remove(taskId)
       if (prefs.downloadNotifications) {
         notificationManager.cancel(taskId.hashCode() + 20000)
         postCompletionNotification(task.fileName, taskId.hashCode())
@@ -390,6 +427,24 @@ class DownloadWorker(
                       )
                     )
                   }
+                  var activeCount = 0
+                  val perChunk = totalBytes / threads
+                  for (i in 0 until threads) {
+                    if (progressBytes.get(i) < perChunk) activeCount++
+                  }
+                  DownloadRuntimeRegistry.update(
+                    DownloadLiveStats(
+                      taskId = taskId,
+                      activeThreads = activeCount.coerceAtLeast(1),
+                      maxThreads = threads,
+                      supportsRange = true,
+                      retryAttempt = runAttemptCount,
+                      speedBytesPerSec = speed,
+                      etaSeconds = eta,
+                      categoryLabel = DownloadCategory.classify(fileName.substringAfterLast('/'), "").label,
+                      startedAtMs = startMs
+                    )
+                  )
                   if (notifications) {
                     val pct = ((totalDownloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
                     runCatching {

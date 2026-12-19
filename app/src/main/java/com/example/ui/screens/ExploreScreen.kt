@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -23,8 +30,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Movie
@@ -32,6 +41,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -48,15 +58,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.ArchiveItem
+import com.example.domain.model.MediaTypeFilter
 import com.example.domain.model.ViewMode
 import com.example.ui.components.ArchiveItemCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.LoadingStateView
+import com.example.ui.components.pressScale
 import com.example.ui.viewmodel.ExploreCategorySpec
 import com.example.ui.viewmodel.ExploreViewModel
 
@@ -67,13 +80,17 @@ fun ExploreScreen(
   preferences: AppPreferences,
   favoriteIds: Set<String>,
   onOpenItem: (String) -> Unit,
+  onOpenCollectionBrowse: (collectionId: String, title: String) -> Unit = { _, _ -> },
   onToggleFavorite: (ArchiveItem) -> Unit,
   onShareItem: (ArchiveItem) -> Unit,
   onOpenOnWeb: (ArchiveItem) -> Unit,
+  onSetViewMode: (ViewMode) -> Unit = {},
+  bottomContentPadding: Dp = 112.dp,
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val activeCat = uiState.activeCategory
+  val isGrid = preferences.viewMode.isGrid
 
   if (activeCat != null) {
     BackHandler { viewModel.closeCategory() }
@@ -88,13 +105,21 @@ fun ExploreScreen(
           Column {
             Text(
               text = activeCat?.title ?: "Explore Archive",
-              style = MaterialTheme.typography.titleLarge
+              style = MaterialTheme.typography.titleLarge,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
             if (activeCat != null) {
               Text(
-                text = "${uiState.totalFound} items found",
+                text = if (activeCat.collectionIdentifier != null) {
+                  "${uiState.totalFound} items • ${activeCat.collectionIdentifier}"
+                } else {
+                  "${uiState.totalFound} items found"
+                },
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
               )
             }
           }
@@ -103,6 +128,25 @@ fun ExploreScreen(
           if (activeCat != null) {
             IconButton(onClick = { viewModel.closeCategory() }) {
               Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to categories")
+            }
+          }
+        },
+        actions = {
+          if (activeCat != null) {
+            IconButton(
+              onClick = { onSetViewMode(if (isGrid) ViewMode.LIST else ViewMode.GRID) },
+              modifier = Modifier.testTag("explore_view_toggle_btn")
+            ) {
+              AnimatedContent(
+                targetState = isGrid,
+                transitionSpec = { (fadeIn() + scaleIn()) togetherWith (fadeOut() + scaleOut()) },
+                label = "explore_view_icon"
+              ) { grid ->
+                Icon(
+                  imageVector = if (grid) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                  contentDescription = if (grid) "Switch to List view" else "Switch to Grid view"
+                )
+              }
             }
           }
         }
@@ -114,11 +158,11 @@ fun ExploreScreen(
         modifier = Modifier
           .fillMaxSize()
           .padding(innerPadding),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(20.dp)
       ) {
         viewModel.categoryGroups.forEach { (groupTitle, specs) ->
-          item(key = "group_$groupTitle") {
+          item(key = "group_$groupTitle", contentType = "explore_group") {
             ExploreGroupSection(
               groupTitle = groupTitle,
               specs = specs,
@@ -128,100 +172,138 @@ fun ExploreScreen(
         }
       }
     } else {
-      when {
-        uiState.isLoading -> LoadingStateView(
-          message = "Loading ${activeCat.title}…",
-          viewMode = preferences.viewMode,
-          gridColumns = preferences.gridColumns,
-          cardCornerRadiusDp = preferences.cardCornerRadiusDp,
-          itemSpacingDp = preferences.itemSpacingDp,
-          modifier = Modifier.padding(innerPadding)
-        )
-        uiState.errorMessage != null && uiState.items.isEmpty() -> ErrorStateView(
-          message = uiState.errorMessage.orEmpty(),
-          onRetry = { viewModel.openCategory(activeCat) },
-          modifier = Modifier.padding(innerPadding)
-        )
-        uiState.items.isEmpty() -> EmptyStateView(
-          icon = Icons.Default.Explore,
-          title = "No items found",
-          subtitle = "Internet Archive returned no public items for this category.",
-          modifier = Modifier.padding(innerPadding)
-        )
-        preferences.viewMode == ViewMode.GRID || preferences.viewMode == ViewMode.STANDARD_CARD -> {
-          val gridState = rememberLazyGridState()
-          val shouldLoadMore by remember {
-            derivedStateOf {
-              val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-              last >= uiState.items.size - 4
-            }
-          }
-          LaunchedEffect(shouldLoadMore) {
-            if (shouldLoadMore && uiState.canLoadMore) viewModel.loadMore()
-          }
-          LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(preferences.gridColumns),
-            modifier = Modifier
-              .fillMaxSize()
-              .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp),
-            verticalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp)
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(innerPadding)
+      ) {
+        // Media Type filter chips when browsing inside a Collection (matches archive.org)
+        if (activeCat.collectionIdentifier != null) {
+          LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
           ) {
-            items(uiState.items, key = { it.identifier }) { item ->
-              ArchiveItemCard(
-                item = item,
-                isFavorite = item.identifier in favoriteIds,
-                viewMode = preferences.viewMode,
-                preferences = preferences,
-                onClick = { onOpenItem(item.identifier) },
-                onToggleFavorite = { onToggleFavorite(item) },
-                onShare = { onShareItem(item) },
-                onOpenOnWeb = { onOpenOnWeb(item) }
+            val filters = listOf(
+              MediaTypeFilter.ALL,
+              MediaTypeFilter.TEXTS,
+              MediaTypeFilter.AUDIO,
+              MediaTypeFilter.VIDEO,
+              MediaTypeFilter.SOFTWARE,
+              MediaTypeFilter.IMAGES,
+              MediaTypeFilter.OTHER
+            )
+            items(filters, key = { it.id }) { filter ->
+              FilterChip(
+                selected = uiState.mediaTypeFilter == filter,
+                onClick = { viewModel.setMediaTypeFilter(filter) },
+                label = { Text(filter.label, maxLines = 1, softWrap = false) },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.testTag("collection_filter_${filter.id}")
               )
-            }
-            if (uiState.isLoadingMore) {
-              item {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-              }
             }
           }
         }
-        else -> {
-          val listState = rememberLazyListState()
-          val shouldLoadMore by remember {
-            derivedStateOf {
-              val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-              last >= uiState.items.size - 4
+
+        when {
+          uiState.isLoading -> LoadingStateView(
+            message = "Loading ${activeCat.title}…",
+            viewMode = if (isGrid) ViewMode.GRID else ViewMode.LIST,
+            gridColumns = preferences.gridColumns,
+            cardCornerRadiusDp = preferences.cardCornerRadiusDp,
+            itemSpacingDp = preferences.itemSpacingDp
+          )
+          uiState.errorMessage != null && uiState.items.isEmpty() -> ErrorStateView(
+            message = uiState.errorMessage.orEmpty(),
+            onRetry = { viewModel.openCategory(activeCat, uiState.mediaTypeFilter) }
+          )
+          uiState.items.isEmpty() -> EmptyStateView(
+            icon = Icons.Default.Explore,
+            title = "No items found",
+            subtitle = "Try switching the media type filter or browsing another collection."
+          )
+          isGrid -> {
+            val gridState = rememberLazyGridState()
+            val shouldLoadMore by remember {
+              derivedStateOf {
+                val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                last >= uiState.items.size - 4
+              }
+            }
+            LaunchedEffect(shouldLoadMore) {
+              if (shouldLoadMore && uiState.canLoadMore) viewModel.loadMore()
+            }
+            LazyVerticalGrid(
+              state = gridState,
+              columns = GridCells.Fixed(preferences.gridColumns),
+              modifier = Modifier.fillMaxSize(),
+              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomContentPadding),
+              horizontalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp),
+              verticalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp)
+            ) {
+              items(uiState.items, key = { it.identifier }, contentType = { "grid_card" }) { item ->
+                ArchiveItemCard(
+                  item = item,
+                  isFavorite = item.identifier in favoriteIds,
+                  viewMode = ViewMode.GRID,
+                  preferences = preferences,
+                  onClick = {
+                    if (item.mediaType.equals("collection", ignoreCase = true)) {
+                      onOpenCollectionBrowse(item.identifier, item.title)
+                    } else {
+                      onOpenItem(item.identifier)
+                    }
+                  },
+                  onToggleFavorite = { onToggleFavorite(item) },
+                  onShare = { onShareItem(item) },
+                  onOpenOnWeb = { onOpenOnWeb(item) }
+                )
+              }
+              if (uiState.isLoadingMore) {
+                item {
+                  LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+              }
             }
           }
-          LaunchedEffect(shouldLoadMore) {
-            if (shouldLoadMore && uiState.canLoadMore) viewModel.loadMore()
-          }
-          LazyColumn(
-            state = listState,
-            modifier = Modifier
-              .fillMaxSize()
-              .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp)
-          ) {
-            items(uiState.items, key = { it.identifier }) { item ->
-              ArchiveItemCard(
-                item = item,
-                isFavorite = item.identifier in favoriteIds,
-                viewMode = preferences.viewMode,
-                preferences = preferences,
-                onClick = { onOpenItem(item.identifier) },
-                onToggleFavorite = { onToggleFavorite(item) },
-                onShare = { onShareItem(item) },
-                onOpenOnWeb = { onOpenOnWeb(item) },
-                modifier = Modifier.fillMaxWidth()
-              )
+          else -> {
+            val listState = rememberLazyListState()
+            val shouldLoadMore by remember {
+              derivedStateOf {
+                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                last >= uiState.items.size - 4
+              }
             }
-            if (uiState.isLoadingMore) {
-              item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            LaunchedEffect(shouldLoadMore) {
+              if (shouldLoadMore && uiState.canLoadMore) viewModel.loadMore()
+            }
+            LazyColumn(
+              state = listState,
+              modifier = Modifier.fillMaxSize(),
+              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomContentPadding),
+              verticalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp)
+            ) {
+              items(uiState.items, key = { it.identifier }, contentType = { "list_card" }) { item ->
+                ArchiveItemCard(
+                  item = item,
+                  isFavorite = item.identifier in favoriteIds,
+                  viewMode = ViewMode.LIST,
+                  preferences = preferences,
+                  onClick = {
+                    if (item.mediaType.equals("collection", ignoreCase = true)) {
+                      onOpenCollectionBrowse(item.identifier, item.title)
+                    } else {
+                      onOpenItem(item.identifier)
+                    }
+                  },
+                  onToggleFavorite = { onToggleFavorite(item) },
+                  onShare = { onShareItem(item) },
+                  onOpenOnWeb = { onOpenOnWeb(item) },
+                  modifier = Modifier.fillMaxWidth()
+                )
+              }
+              if (uiState.isLoadingMore) {
+                item { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+              }
             }
           }
         }
@@ -271,6 +353,7 @@ private fun ExploreGroupSection(
               colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
               modifier = Modifier
                 .weight(1f)
+                .pressScale()
                 .testTag("explore_cat_${spec.id}")
             ) {
               Column(modifier = Modifier.padding(14.dp)) {

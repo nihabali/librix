@@ -2,11 +2,22 @@ package com.example.ui.navigation
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmarks
@@ -18,8 +29,6 @@ import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -29,10 +38,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -46,7 +57,8 @@ import androidx.navigation.navArgument
 import com.example.core.FormatUtils
 import com.example.database.DownloadTaskEntity
 import com.example.di.AppContainer
-import com.example.domain.model.ArchiveItem
+import com.example.ui.components.FloatingBottomNavBar
+import com.example.ui.components.FloatingNavItem
 import com.example.ui.components.ImagePreviewDialog
 import com.example.ui.components.MiniAudioPlayerBar
 import com.example.ui.screens.AccountScreen
@@ -139,8 +151,31 @@ fun LibrixAppRoot(
 
   val navBackStackEntry by navController.currentBackStackEntryAsState()
   val currentRoute = navBackStackEntry?.destination?.route
-  val topLevelRoutes = BottomNavTab.entries.map { it.route }.toSet()
-  val showChrome = currentRoute in topLevelRoutes
+  val topLevelRoutes = remember { BottomNavTab.entries.map { it.route }.toSet() }
+  val miniPlayerHiddenRoutes = remember {
+    setOf(
+      LibrixRoutes.AUDIO_PLAYER,
+      LibrixRoutes.VIDEO_PLAYER,
+      LibrixRoutes.ACCOUNT,
+      LibrixRoutes.SETTINGS,
+      LibrixRoutes.BACKUP,
+      LibrixRoutes.PDF_READER,
+      LibrixRoutes.EPUB_READER
+    )
+  }
+  val showBottomNav = currentRoute in topLevelRoutes
+  val showMiniPlayer = playbackState.hasActiveMedia && currentRoute !in miniPlayerHiddenRoutes
+  val bottomContentPadding = when {
+    showBottomNav && showMiniPlayer -> 176.dp
+    showBottomNav -> 108.dp
+    showMiniPlayer -> 92.dp
+    else -> 24.dp
+  }
+  val floatingNavItems = remember {
+    BottomNavTab.entries.map {
+      FloatingNavItem(it.route, it.label, it.selectedIcon, it.unselectedIcon)
+    }
+  }
   var previewDownloadTask by remember { mutableStateOf<DownloadTaskEntity?>(null) }
 
   fun shareItem(title: String, url: String) {
@@ -223,7 +258,7 @@ fun LibrixAppRoot(
   }
 
   Row(modifier = Modifier.fillMaxSize()) {
-    if (useNavigationRail && showChrome) {
+    if (useNavigationRail && showBottomNav) {
       NavigationRail {
         BottomNavTab.entries.forEach { tab ->
           val selected = navBackStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
@@ -240,39 +275,7 @@ fun LibrixAppRoot(
 
     Scaffold(
       modifier = Modifier.weight(1f),
-      contentWindowInsets = WindowInsets(0, 0, 0, 0),
-      bottomBar = {
-        Column {
-          if (showChrome && playbackState.hasActiveMedia) {
-            MiniAudioPlayerBar(
-              playbackState = playbackState,
-              onOpenFullPlayer = { navController.navigate(LibrixRoutes.AUDIO_PLAYER) },
-              onTogglePlayPause = { container.mediaController.togglePlayPause() },
-              onSkipNext = { container.mediaController.skipNext() },
-              onDismiss = { container.mediaController.stopAndClear() }
-            )
-          }
-          if (!useNavigationRail && showChrome) {
-            NavigationBar {
-              BottomNavTab.entries.forEach { tab ->
-                val selected = navBackStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
-                NavigationBarItem(
-                  selected = selected,
-                  onClick = { navigateTab(tab) },
-                  icon = {
-                    Icon(
-                      imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                      contentDescription = tab.label
-                    )
-                  },
-                  label = { Text(tab.label) },
-                  modifier = Modifier.testTag("nav_${tab.route}")
-                )
-              }
-            }
-          }
-        }
-      }
+      contentWindowInsets = WindowInsets(0, 0, 0, 0)
     ) { innerPadding ->
       Box(
         modifier = Modifier
@@ -281,7 +284,11 @@ fun LibrixAppRoot(
       ) {
         NavHost(
           navController = navController,
-          startDestination = BottomNavTab.HOME.route
+          startDestination = BottomNavTab.HOME.route,
+          enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 16 } },
+          exitTransition = { fadeOut(tween(180)) },
+          popEnterTransition = { fadeIn(tween(200)) + slideInHorizontally(tween(200)) { -it / 16 } },
+          popExitTransition = { fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { it / 16 } }
         ) {
           composable(BottomNavTab.HOME.route) {
             HomeScreen(
@@ -295,6 +302,10 @@ fun LibrixAppRoot(
               },
               onOpenAccount = { navController.navigate(LibrixRoutes.ACCOUNT) },
               onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
+              onOpenCollectionBrowse = { colId, title ->
+                exploreVm.openCollection(colId, title)
+                navigateTab(BottomNavTab.EXPLORE)
+              },
               onOpenViewAll = { title, query ->
                 exploreVm.openCustomQuery(title, "Browse Internet Archive", query)
                 navigateTab(BottomNavTab.EXPLORE)
@@ -310,7 +321,8 @@ fun LibrixAppRoot(
                       .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                   )
                 }
-              }
+              },
+              bottomContentPadding = bottomContentPadding
             )
           }
 
@@ -320,9 +332,14 @@ fun LibrixAppRoot(
               preferences = preferences,
               favoriteIds = favoriteIds,
               onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
+              onOpenCollectionBrowse = { colId, title ->
+                exploreVm.openCollection(colId, title)
+              },
               onToggleFavorite = { item -> homeVm.toggleFavorite(item) },
               onShareItem = { item -> shareItem(item.title, FormatUtils.detailsUrlFor(item.identifier)) },
-              onOpenOnWeb = { item -> openExternalUrl(FormatUtils.detailsUrlFor(item.identifier)) }
+              onOpenOnWeb = { item -> openExternalUrl(FormatUtils.detailsUrlFor(item.identifier)) },
+              onSetViewMode = { mode -> homeVm.setViewMode(mode) },
+              bottomContentPadding = bottomContentPadding
             )
           }
 
@@ -565,6 +582,45 @@ fun LibrixAppRoot(
               onOpenBackup = { navController.navigate(LibrixRoutes.BACKUP) },
               onOpenExternalUrl = { url -> openExternalUrl(url) }
             )
+          }
+        }
+
+        // Floating Mini Audio Player + Floating Pill Bottom Navigation overlay
+        if (showMiniPlayer || (!useNavigationRail && showBottomNav)) {
+          Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+              .align(Alignment.BottomCenter)
+              .fillMaxWidth()
+              .navigationBarsPadding()
+              .padding(horizontal = 14.dp, vertical = 10.dp)
+          ) {
+            AnimatedVisibility(
+              visible = showMiniPlayer,
+              enter = slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(180)),
+              exit = slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(150))
+            ) {
+              MiniAudioPlayerBar(
+                playbackState = playbackState,
+                onOpenFullPlayer = { navController.navigate(LibrixRoutes.AUDIO_PLAYER) },
+                onTogglePlayPause = { container.mediaController.togglePlayPause() },
+                onSkipNext = { container.mediaController.skipNext() },
+                onDismiss = { container.mediaController.stopAndClear() }
+              )
+            }
+            AnimatedVisibility(
+              visible = !useNavigationRail && showBottomNav,
+              enter = slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(180)),
+              exit = slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(150))
+            ) {
+              FloatingBottomNavBar(
+                items = floatingNavItems,
+                selectedRoute = currentRoute,
+                onSelect = { item ->
+                  BottomNavTab.entries.firstOrNull { it.route == item.route }?.let { navigateTab(it) }
+                }
+              )
+            }
           }
         }
       }

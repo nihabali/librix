@@ -80,9 +80,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.platform.LocalContext
 import kotlin.math.roundToInt
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.core.FormatUtils
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.ArchiveItem
@@ -138,7 +142,9 @@ fun ArchiveItemCard(
     shape = RoundedCornerShape(corner),
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    modifier = modifier.testTag("archive_item_${item.identifier}")
+    modifier = modifier
+      .pressScale()
+      .testTag("archive_item_${item.identifier}")
   ) {
     when (viewMode) {
       ViewMode.LIST, ViewMode.COMPACT_CARD -> {
@@ -423,6 +429,17 @@ fun ArchiveThumbnail(
   contentDescription: String,
   modifier: Modifier = Modifier
 ) {
+  val context = LocalContext.current
+  val request = remember(url, context) {
+    if (url.isNotBlank()) {
+      ImageRequest.Builder(context)
+        .data(url)
+        .size(360)
+        .precision(Precision.INEXACT)
+        .crossfade(120)
+        .build()
+    } else null
+  }
   Box(
     modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh),
     contentAlignment = Alignment.Center
@@ -433,9 +450,9 @@ fun ArchiveThumbnail(
       tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
       modifier = Modifier.size(32.dp)
     )
-    if (url.isNotBlank()) {
+    if (request != null) {
       AsyncImage(
-        model = url,
+        model = request,
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
         modifier = Modifier.fillMaxSize()
@@ -961,10 +978,18 @@ fun MiniAudioPlayerBar(
   )
   val dragAlpha = (1f - (animatedOffsetY / 160f)).coerceIn(0.25f, 1f)
 
+  val smoothProgress by animateFloatAsState(
+    targetValue = progress,
+    animationSpec = spring(stiffness = 400f),
+    label = "mini_progress"
+  )
+
   Surface(
-    tonalElevation = 6.dp,
-    shadowElevation = 4.dp,
-    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    tonalElevation = 8.dp,
+    shadowElevation = 10.dp,
+    shape = RoundedCornerShape(20.dp),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
     modifier = modifier
       .fillMaxWidth()
       .offset { IntOffset(0, animatedOffsetY.roundToInt()) }
@@ -989,20 +1014,15 @@ fun MiniAudioPlayerBar(
           }
         )
       }
+      .clip(RoundedCornerShape(20.dp))
       .clickable(onClick = onOpenFullPlayer)
       .testTag("mini_audio_player")
   ) {
     Column {
-      LinearProgressIndicator(
-        progress = { progress },
-        modifier = Modifier
-          .fillMaxWidth()
-          .height(2.dp)
-      )
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(horizontal = 12.dp, vertical = 6.dp),
+          .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically
       ) {
         ArchiveThumbnail(
@@ -1010,8 +1030,8 @@ fun MiniAudioPlayerBar(
           mediaType = "audio",
           contentDescription = playbackState.trackTitle,
           modifier = Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .size(42.dp)
+            .clip(RoundedCornerShape(10.dp))
         )
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1043,6 +1063,13 @@ fun MiniAudioPlayerBar(
           )
         }
       }
+      LinearProgressIndicator(
+        progress = { smoothProgress },
+        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f),
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(2.5.dp)
+      )
     }
   }
 }

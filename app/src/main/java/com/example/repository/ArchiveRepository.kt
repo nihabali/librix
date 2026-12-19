@@ -175,14 +175,14 @@ class ArchiveRepository(
   }
 
   /**
-   * Fetches all home feed sections in parallel for dramatically faster startup.
-   * Uses a 5-minute memory cache when forceRefresh is false.
+   * Fast initial above-the-fold feed (only 3 parallel calls) so Home renders
+   * smoothly and quickly without saturating bandwidth or main-thread layout.
    */
-  suspend fun fetchHomeFeed(
+  suspend fun fetchHomeEssentialFeed(
     category: MediaTypeFilter,
     forceRefresh: Boolean = false
   ): AppResult<HomeFeedData> = withContext(Dispatchers.IO) {
-    val cacheKey = category.id
+    val cacheKey = "${category.id}_essential"
     if (!forceRefresh) {
       val hit = homeFeedCache[cacheKey]
       if (hit != null && System.currentTimeMillis() - hit.storedAtMs < cacheTtlMs) {
@@ -216,53 +216,12 @@ class ArchiveRepository(
         val recentDef = async {
           pull("$pubGuard$catFilter", "addeddate desc", 10)
         }
-        val booksDef = async {
-          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.BOOKS || category == MediaTypeFilter.TEXTS) {
-            pull("mediatype:texts AND $pubGuard AND (format:EPUB OR format:\"Text PDF\")", "downloads desc", 10)
-          } else emptyList()
-        }
-        val audioDef = async {
-          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.AUDIO) {
-            pull("mediatype:audio AND $pubGuard", "downloads desc", 10)
-          } else emptyList()
-        }
-        val moviesDef = async {
-          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.VIDEO) {
-            pull("mediatype:movies AND $pubGuard", "downloads desc", 10)
-          } else emptyList()
-        }
-        val softwareDef = async {
-          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.SOFTWARE) {
-            pull("mediatype:software AND $pubGuard", "downloads desc", 10)
-          } else emptyList()
-        }
-        val imagesDef = async {
-          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.IMAGES) {
-            pull("mediatype:image AND $pubGuard", "downloads desc", 10)
-          } else emptyList()
-        }
-        val collectionsDef = async {
-          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.OTHER) {
-            pull("mediatype:collection AND $pubGuard", "downloads desc", 8)
-          } else emptyList()
-        }
 
         val featured = featuredDef.await()
         val trending = trendingDef.await()
         val recentlyAdded = recentDef.await()
-        val popularBooks = booksDef.await()
-        val popularAudio = audioDef.await()
-        val popularMovies = moviesDef.await()
-        val software = softwareDef.await()
-        val images = imagesDef.await()
-        val collections = collectionsDef.await()
 
-        val anySucceeded = featured.isNotEmpty() || trending.isNotEmpty() ||
-          recentlyAdded.isNotEmpty() || popularBooks.isNotEmpty() ||
-          popularAudio.isNotEmpty() || popularMovies.isNotEmpty() ||
-          software.isNotEmpty() || images.isNotEmpty() || collections.isNotEmpty()
-
-        if (!anySucceeded) {
+        if (featured.isEmpty() && trending.isEmpty() && recentlyAdded.isEmpty()) {
           throw IOException("Could not load items from Internet Archive. Check your connection or proxy settings and retry.")
         }
 
@@ -270,12 +229,12 @@ class ArchiveRepository(
           featured = featured,
           trending = trending,
           recentlyAdded = recentlyAdded,
-          popularBooks = popularBooks,
-          popularAudio = popularAudio,
-          popularMovies = popularMovies,
-          softwareAndGames = software,
-          historicalImages = images,
-          recommendedCollections = collections
+          popularBooks = emptyList(),
+          popularAudio = emptyList(),
+          popularMovies = emptyList(),
+          softwareAndGames = emptyList(),
+          historicalImages = emptyList(),
+          recommendedCollections = emptyList()
         )
       }
       homeFeedCache[cacheKey] = CacheEntry(data, System.currentTimeMillis())
@@ -283,6 +242,104 @@ class ArchiveRepository(
     }.fold(
       onSuccess = { AppResult.Success(it) },
       onFailure = { AppResult.Error(friendlyError(it), it) }
+    )
+  }
+
+  /**
+   * Loads secondary below-the-fold category carousels lazily after the first frame
+   * is visible so scrolling and cold startup stay fluid.
+   */
+  suspend fun fetchHomeSecondaryFeed(
+    category: MediaTypeFilter,
+    forceRefresh: Boolean = false
+  ): HomeFeedData = withContext(Dispatchers.IO) {
+    val pubGuard = "-access-restricted-item:true"
+    suspend fun pull(query: String, sort: String, rows: Int = 10): List<ArchiveItem> {
+      return when (val res = fetchRawQuery(query, sort = sort, rows = rows, page = 1, bypassCache = forceRefresh)) {
+        is AppResult.Success -> res.data.items
+        else -> emptyList()
+      }
+    }
+
+    coroutineScope {
+      val booksDef = async {
+        if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.BOOKS || category == MediaTypeFilter.TEXTS) {
+          pull("mediatype:texts AND $pubGuard AND (format:EPUB OR format:\"Text PDF\")", "downloads desc", 10)
+        } else emptyList()
+      }
+      val audioDef = async {
+        if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.AUDIO) {
+          pull("mediatype:audio AND $pubGuard", "downloads desc", 10)
+        } else emptyList()
+      }
+      val moviesDef = async {
+        if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.VIDEO) {
+          pull("mediatype:movies AND $pubGuard", "downloads desc", 10)
+        } else emptyList()
+      }
+      val softwareDef = async {
+        if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.SOFTWARE) {
+          pull("mediatype:software AND $pubGuard", "downloads desc", 10)
+        } else emptyList()
+      }
+      val imagesDef = async {
+        if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.IMAGES) {
+          pull("mediatype:image AND $pubGuard", "downloads desc", 10)
+        } else emptyList()
+      }
+
+      HomeFeedData(
+        featured = emptyList(),
+        trending = emptyList(),
+        recentlyAdded = emptyList(),
+        popularBooks = booksDef.await(),
+        popularAudio = audioDef.await(),
+        popularMovies = moviesDef.await(),
+        softwareAndGames = softwareDef.await(),
+        historicalImages = imagesDef.await(),
+        recommendedCollections = emptyList()
+      )
+    }
+  }
+
+  /**
+   * Paginated Top Collections matching archive.org's infinite-scroll homepage section.
+   */
+  suspend fun fetchTopCollections(
+    page: Int = 1,
+    rows: Int = 12,
+    bypassCache: Boolean = false
+  ): AppResult<SearchPageResult> = fetchRawQuery(
+    luceneQuery = "mediatype:collection AND -access-restricted-item:true",
+    sort = "downloads desc",
+    rows = rows,
+    page = page,
+    bypassCache = bypassCache
+  )
+
+  /**
+   * Fetches all home feed sections in parallel (kept for compatibility).
+   */
+  suspend fun fetchHomeFeed(
+    category: MediaTypeFilter,
+    forceRefresh: Boolean = false
+  ): AppResult<HomeFeedData> = withContext(Dispatchers.IO) {
+    val essential = fetchHomeEssentialFeed(category, forceRefresh)
+    if (essential !is AppResult.Success) return@withContext essential
+    val secondary = fetchHomeSecondaryFeed(category, forceRefresh)
+    val cols = when (val c = fetchTopCollections(page = 1, rows = 8, bypassCache = forceRefresh)) {
+      is AppResult.Success -> c.data.items
+      else -> emptyList()
+    }
+    AppResult.Success(
+      essential.data.copy(
+        popularBooks = secondary.popularBooks,
+        popularAudio = secondary.popularAudio,
+        popularMovies = secondary.popularMovies,
+        softwareAndGames = secondary.softwareAndGames,
+        historicalImages = secondary.historicalImages,
+        recommendedCollections = cols
+      )
     )
   }
 

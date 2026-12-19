@@ -59,7 +59,9 @@ class LibrixApplication : Application(), ImageLoaderFactory {
           .maxSizeBytes(120L * 1024L * 1024L) // 120 MB thumbnail cache
           .build()
       }
-      .crossfade(180)
+      .crossfade(120)
+      .allowRgb565(true)
+      .dispatcher(Dispatchers.IO)
       .respectCacheHeaders(false)
       .build()
   }

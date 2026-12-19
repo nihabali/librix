@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.view.ViewGroup
@@ -11,10 +12,15 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +28,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,6 +41,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
@@ -55,6 +61,7 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,11 +70,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -161,13 +169,16 @@ fun VideoPlayerScreen(
   var isMuted by remember { mutableStateOf(false) }
   var isLooping by remember { mutableStateOf(false) }
 
-  // Live playback state
+  // Live playback state (with seek convergence guard to stop jumping back/forth)
   var isPlaying by remember { mutableStateOf(true) }
   var isBuffering by remember { mutableStateOf(true) }
   var positionMs by remember { mutableLongStateOf(0L) }
+  var bufferedMs by remember { mutableLongStateOf(0L) }
   var durationMs by remember { mutableLongStateOf(0L) }
   var isScrubbing by remember { mutableStateOf(false) }
   var scrubPositionMs by remember { mutableLongStateOf(0L) }
+  var pendingSeekTargetMs by remember { mutableStateOf<Long?>(null) }
+  var pendingSeekSetAtMs by remember { mutableLongStateOf(0L) }
 
   // Gesture HUD states
   var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -200,6 +211,14 @@ fun VideoPlayerScreen(
 
   val player = remember {
     ExoPlayer.Builder(context).build()
+  }
+
+  fun commitSeek(targetMs: Long) {
+    val safeTarget = if (durationMs > 0L) targetMs.coerceIn(0L, durationMs) else targetMs.coerceAtLeast(0L)
+    pendingSeekTargetMs = safeTarget
+    pendingSeekSetAtMs = System.currentTimeMillis()
+    positionMs = safeTarget
+    player.seekTo(safeTarget)
   }
 
   // Keep player listener in sync
@@ -250,15 +269,30 @@ fun VideoPlayerScreen(
     player.playWhenReady = true
   }
 
-  // Poll playback position smoothly
+  // Poll playback position smoothly without rubber-banding during seeks
   LaunchedEffect(player) {
     while (true) {
-      if (!currentIsScrubbing) {
-        positionMs = player.currentPosition.coerceAtLeast(0L)
-      }
+      val actualPos = player.currentPosition.coerceAtLeast(0L)
+      bufferedMs = player.bufferedPosition.coerceAtLeast(actualPos)
       val dur = player.duration
       if (dur > 0L) durationMs = dur
-      delay(300L)
+
+      if (!currentIsScrubbing) {
+        val pending = pendingSeekTargetMs
+        if (pending != null) {
+          val elapsed = System.currentTimeMillis() - pendingSeekSetAtMs
+          if (abs(actualPos - pending) < 850L || elapsed > 1800L) {
+            pendingSeekTargetMs = null
+            positionMs = actualPos
+          }
+        } else {
+          // Avoid tiny backward jitter when keyframes settle during streaming
+          if (actualPos >= positionMs || positionMs - actualPos > 1500L) {
+            positionMs = actualPos
+          }
+        }
+      }
+      delay(140L)
     }
   }
 
@@ -373,17 +407,15 @@ fun VideoPlayerScreen(
             val ratio = offset.x / w
             when {
               ratio < 0.35f -> {
-                val target = (player.currentPosition - 10_000L).coerceAtLeast(0L)
-                player.seekTo(target)
-                positionMs = target
+                val target = (positionMs - 10_000L).coerceAtLeast(0L)
+                commitSeek(target)
                 doubleTapFeedback = -10
                 doubleTapTick++
               }
               ratio > 0.65f -> {
                 val maxDur = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-                val target = (player.currentPosition + 10_000L).coerceAtMost(maxDur)
-                player.seekTo(target)
-                positionMs = target
+                val target = (positionMs + 10_000L).coerceAtMost(maxDur)
+                commitSeek(target)
                 doubleTapFeedback = 10
                 doubleTapTick++
               }
@@ -420,8 +452,7 @@ fun VideoPlayerScreen(
           },
           onDragEnd = {
             if (lockedAxis == DragGestureMode.SEEK && currentDurationMs > 0L) {
-              player.seekTo(seekTargetMs)
-              positionMs = seekTargetMs
+              commitSeek(seekTargetMs)
             }
             lockedAxis = DragGestureMode.NONE
             dragMode = DragGestureMode.NONE
@@ -727,6 +758,35 @@ fun VideoPlayerScreen(
             }
             IconButton(
               onClick = {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                  setDataAndType(mediaUri, "video/*")
+                  addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                runCatching {
+                  context.startActivity(Intent.createChooser(intent, "Open video in…"))
+                }
+                interactionTick++
+              },
+              modifier = Modifier.testTag("video_open_external_btn")
+            ) {
+              Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in another app", tint = Color.White, modifier = Modifier.size(21.dp))
+            }
+            IconButton(
+              onClick = {
+                val shareUrl = FormatUtils.downloadUrlFor(identifier, fileName)
+                val share = Intent(Intent.ACTION_SEND).apply {
+                  type = "text/plain"
+                  putExtra(Intent.EXTRA_SUBJECT, itemTitle)
+                  putExtra(Intent.EXTRA_TEXT, "$itemTitle\n$shareUrl")
+                }
+                runCatching { context.startActivity(Intent.createChooser(share, "Share video")) }
+                interactionTick++
+              }
+            ) {
+              Icon(Icons.Default.Share, contentDescription = "Share video", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+            IconButton(
+              onClick = {
                 isLandscape = !isLandscape
                 interactionTick++
               },
@@ -735,7 +795,8 @@ fun VideoPlayerScreen(
               Icon(
                 Icons.Default.ScreenRotation,
                 contentDescription = "Rotate screen",
-                tint = if (isLandscape) MaterialTheme.colorScheme.primary else Color.White
+                tint = if (isLandscape) MaterialTheme.colorScheme.primary else Color.White,
+                modifier = Modifier.size(21.dp)
               )
             }
             IconButton(
@@ -746,7 +807,7 @@ fun VideoPlayerScreen(
               },
               modifier = Modifier.testTag("video_lock_btn")
             ) {
-              Icon(Icons.Default.LockOpen, contentDescription = "Lock controls", tint = Color.White)
+              Icon(Icons.Default.LockOpen, contentDescription = "Lock controls", tint = Color.White, modifier = Modifier.size(21.dp))
             }
           }
         }
@@ -759,9 +820,8 @@ fun VideoPlayerScreen(
         ) {
           Surface(
             onClick = {
-              val target = (player.currentPosition - 10_000L).coerceAtLeast(0L)
-              player.seekTo(target)
-              positionMs = target
+              val target = (positionMs - 10_000L).coerceAtLeast(0L)
+              commitSeek(target)
               interactionTick++
             },
             color = Color.Black.copy(alpha = 0.45f),
@@ -801,9 +861,8 @@ fun VideoPlayerScreen(
           Surface(
             onClick = {
               val maxDur = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-              val target = (player.currentPosition + 10_000L).coerceAtMost(maxDur)
-              player.seekTo(target)
-              positionMs = target
+              val target = (positionMs + 10_000L).coerceAtMost(maxDur)
+              commitSeek(target)
               interactionTick++
             },
             color = Color.Black.copy(alpha = 0.45f),
@@ -816,18 +875,19 @@ fun VideoPlayerScreen(
           }
         }
 
-        // Bottom scrim + seekbar + utility controls strip
+        // Bottom scrim + sleek slim buffered seekbar + compact pill control strip
         Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
           modifier = Modifier
             .fillMaxWidth()
             .align(Alignment.BottomCenter)
             .background(
               Brush.verticalGradient(
-                listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
+                listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
               )
             )
             .then(if (fullscreen) Modifier else Modifier.navigationBarsPadding())
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
           val sliderValue = if (isScrubbing) scrubPositionMs else positionMs
           val safeDuration = durationMs.coerceAtLeast(1L)
@@ -835,101 +895,108 @@ fun VideoPlayerScreen(
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
           ) {
             Text(
               text = FormatUtils.formatDurationMs(sliderValue),
               color = Color.White,
-              style = MaterialTheme.typography.labelMedium
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.Medium
             )
-            Slider(
-              value = sliderValue.toFloat().coerceIn(0f, safeDuration.toFloat()),
-              onValueChange = { value ->
+            SleekVideoSeekBar(
+              positionMs = sliderValue,
+              bufferedMs = bufferedMs,
+              durationMs = safeDuration,
+              isScrubbing = isScrubbing,
+              activeColor = MaterialTheme.colorScheme.primary,
+              onScrubChange = { target ->
                 isScrubbing = true
-                scrubPositionMs = value.toLong()
+                scrubPositionMs = target
                 interactionTick++
               },
-              onValueChangeFinished = {
-                player.seekTo(scrubPositionMs)
-                positionMs = scrubPositionMs
+              onScrubFinished = { target ->
                 isScrubbing = false
+                commitSeek(target)
                 interactionTick++
               },
-              valueRange = 0f..safeDuration.toFloat(),
-              colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = MaterialTheme.colorScheme.primary,
-                inactiveTrackColor = Color.White.copy(alpha = 0.35f)
-              ),
               modifier = Modifier
                 .weight(1f)
                 .testTag("video_seek_slider")
             )
             Text(
               text = FormatUtils.formatDurationMs(durationMs),
-              color = Color.White.copy(alpha = 0.85f),
-              style = MaterialTheme.typography.labelMedium
+              color = Color.White.copy(alpha = 0.8f),
+              style = MaterialTheme.typography.labelSmall
             )
           }
 
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+          Spacer(Modifier.height(6.dp))
+
+          // Compact centered pill bar so controls never spread awkwardly in landscape
+          Surface(
+            color = Color.Black.copy(alpha = 0.52f),
+            shape = RoundedCornerShape(99.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
           ) {
-            PlayerControlChip(
-              icon = Icons.Default.Speed,
-              label = "${speed}x",
-              contentDescription = "Playback speed",
-              onClick = { showSpeedDialog = true }
-            )
-            PlayerControlChip(
-              icon = Icons.Default.AspectRatio,
-              label = aspectLabel,
-              contentDescription = "Aspect ratio",
-              onClick = {
-                resizeMode = when (resizeMode) {
-                  AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-                  AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                  else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            Row(
+              modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp),
+              horizontalArrangement = Arrangement.spacedBy(2.dp),
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              PlayerControlChip(
+                icon = Icons.Default.Speed,
+                label = "${speed}x",
+                contentDescription = "Playback speed",
+                onClick = { showSpeedDialog = true }
+              )
+              PlayerControlChip(
+                icon = Icons.Default.AspectRatio,
+                label = aspectLabel,
+                contentDescription = "Aspect ratio",
+                onClick = {
+                  resizeMode = when (resizeMode) {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                    AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                  }
+                  interactionTick++
                 }
-                interactionTick++
-              }
-            )
-            PlayerControlChip(
-              icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-              label = if (isMuted) "Muted" else "Sound",
-              active = isMuted,
-              contentDescription = if (isMuted) "Unmute" else "Mute",
-              onClick = {
-                isMuted = !isMuted
-                player.volume = if (isMuted) 0f else 1f
-                interactionTick++
-              }
-            )
-            PlayerControlChip(
-              icon = if (isLooping) Icons.Default.RepeatOne else Icons.Default.Repeat,
-              label = "Loop",
-              active = isLooping,
-              contentDescription = if (isLooping) "Disable loop" else "Enable loop",
-              onClick = {
-                isLooping = !isLooping
-                player.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-                interactionTick++
-              }
-            )
-            PlayerControlChip(
-              icon = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-              label = if (fullscreen) "Exit" else "Full",
-              active = fullscreen,
-              contentDescription = if (fullscreen) "Exit fullscreen" else "Enter fullscreen",
-              onClick = {
-                fullscreen = !fullscreen
-                interactionTick++
-              }
-            )
+              )
+              PlayerControlChip(
+                icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                label = if (isMuted) "Muted" else "Sound",
+                active = isMuted,
+                contentDescription = if (isMuted) "Unmute" else "Mute",
+                onClick = {
+                  isMuted = !isMuted
+                  player.volume = if (isMuted) 0f else 1f
+                  interactionTick++
+                }
+              )
+              PlayerControlChip(
+                icon = if (isLooping) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                label = "Loop",
+                active = isLooping,
+                contentDescription = if (isLooping) "Disable loop" else "Enable loop",
+                onClick = {
+                  isLooping = !isLooping
+                  player.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                  interactionTick++
+                }
+              )
+              PlayerControlChip(
+                icon = if (fullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                label = if (fullscreen) "Exit" else "Full",
+                active = fullscreen,
+                contentDescription = if (fullscreen) "Exit fullscreen" else "Enter fullscreen",
+                onClick = {
+                  fullscreen = !fullscreen
+                  interactionTick++
+                }
+              )
+            }
           }
         }
       }
@@ -968,6 +1035,102 @@ fun VideoPlayerScreen(
 }
 
 @Composable
+private fun SleekVideoSeekBar(
+  positionMs: Long,
+  bufferedMs: Long,
+  durationMs: Long,
+  isScrubbing: Boolean,
+  activeColor: Color,
+  onScrubChange: (Long) -> Unit,
+  onScrubFinished: (Long) -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val safeDur = durationMs.coerceAtLeast(1L).toFloat()
+  val fraction = (positionMs.toFloat() / safeDur).coerceIn(0f, 1f)
+  val bufferedFraction = (bufferedMs.toFloat() / safeDur).coerceIn(fraction, 1f)
+  val trackHeight by animateDpAsState(
+    targetValue = if (isScrubbing) 5.5.dp else 3.5.dp,
+    animationSpec = spring(),
+    label = "seek_track_h"
+  )
+  val thumbRadius by animateDpAsState(
+    targetValue = if (isScrubbing) 8.dp else 5.5.dp,
+    animationSpec = spring(),
+    label = "seek_thumb_r"
+  )
+  var lastScrubTarget by remember { mutableLongStateOf(positionMs) }
+
+  Box(
+    contentAlignment = Alignment.Center,
+    modifier = modifier
+      .height(34.dp)
+      .pointerInput(durationMs) {
+        detectTapGestures { offset ->
+          val pct = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+          onScrubFinished((pct * safeDur).toLong())
+        }
+      }
+      .pointerInput(durationMs) {
+        detectHorizontalDragGestures(
+          onDragStart = { offset ->
+            val pct = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val target = (pct * safeDur).toLong()
+            lastScrubTarget = target
+            onScrubChange(target)
+          },
+          onDragEnd = { onScrubFinished(lastScrubTarget) },
+          onDragCancel = { onScrubFinished(lastScrubTarget) },
+          onHorizontalDrag = { change, _ ->
+            change.consume()
+            val pct = (change.position.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val target = (pct * safeDur).toLong()
+            lastScrubTarget = target
+            onScrubChange(target)
+          }
+        )
+      }
+  ) {
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val th = trackHeight.toPx()
+      val cy = size.height / 2f
+      val corner = CornerRadius(th / 2f, th / 2f)
+
+      // Base track
+      drawRoundRect(
+        color = Color.White.copy(alpha = 0.24f),
+        topLeft = Offset(0f, cy - th / 2f),
+        size = Size(size.width, th),
+        cornerRadius = corner
+      )
+      // Buffered track
+      if (bufferedFraction > 0f) {
+        drawRoundRect(
+          color = Color.White.copy(alpha = 0.42f),
+          topLeft = Offset(0f, cy - th / 2f),
+          size = Size(size.width * bufferedFraction, th),
+          cornerRadius = corner
+        )
+      }
+      // Played progress track
+      val activeW = size.width * fraction
+      if (activeW > 0f) {
+        drawRoundRect(
+          color = activeColor,
+          topLeft = Offset(0f, cy - th / 2f),
+          size = Size(activeW, th),
+          cornerRadius = corner
+        )
+      }
+      // Small glowing thumb
+      val tr = thumbRadius.toPx()
+      val cx = activeW.coerceIn(tr, (size.width - tr).coerceAtLeast(tr))
+      drawCircle(color = activeColor.copy(alpha = 0.30f), radius = tr * 1.55f, center = Offset(cx, cy))
+      drawCircle(color = Color.White, radius = tr, center = Offset(cx, cy))
+    }
+  }
+}
+
+@Composable
 private fun PlayerControlChip(
   icon: androidx.compose.ui.graphics.vector.ImageVector,
   label: String,
@@ -983,22 +1146,23 @@ private fun PlayerControlChip(
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
       modifier = Modifier
         .height(48.dp)
-        .padding(horizontal = 12.dp)
+        .padding(horizontal = 9.dp)
     ) {
       Icon(
         imageVector = icon,
         contentDescription = contentDescription,
         tint = tint,
-        modifier = Modifier.size(19.dp)
+        modifier = Modifier.size(17.dp)
       )
       Text(
         text = label,
         color = tint,
-        style = MaterialTheme.typography.labelMedium,
-        maxLines = 1
+        style = MaterialTheme.typography.labelSmall,
+        maxLines = 1,
+        softWrap = false
       )
     }
   }
