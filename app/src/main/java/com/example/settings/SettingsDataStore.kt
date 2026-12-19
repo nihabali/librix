@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.ColorPalettePreset
+import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReaderTheme
 import com.example.domain.model.ReadingFontFamily
 import com.example.domain.model.ThemeMode
@@ -51,10 +52,20 @@ class SettingsDataStore(private val context: Context) {
     val AUTO_RESUME_MEDIA = booleanPreferencesKey("auto_resume_media")
     val SLEEP_TIMER_MINUTES = intPreferencesKey("sleep_timer_minutes")
     val DOWNLOAD_TREE_URI = stringPreferencesKey("download_tree_uri")
+    val SAVE_TO_PUBLIC_DOWNLOADS = booleanPreferencesKey("save_to_public_downloads")
     val MAX_CONCURRENT_DOWNLOADS = intPreferencesKey("max_concurrent_downloads")
+    val DOWNLOAD_THREADS = intPreferencesKey("download_threads")
     val WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("wifi_only_downloads")
     val DOWNLOAD_NOTIFICATIONS = booleanPreferencesKey("download_notifications")
     val AUTO_RETRY_DOWNLOADS = booleanPreferencesKey("auto_retry_downloads")
+    val DOWNLOAD_MAX_RETRIES = intPreferencesKey("download_max_retries")
+    val DOWNLOAD_RETRY_DELAY_SEC = intPreferencesKey("download_retry_delay_sec")
+    val PROXY_MODE = stringPreferencesKey("proxy_mode")
+    val PROXY_HOST = stringPreferencesKey("proxy_host")
+    val PROXY_PORT = intPreferencesKey("proxy_port")
+    val PROXY_USERNAME = stringPreferencesKey("proxy_username")
+    val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
+    val AUTO_START_PROMPT_SHOWN = booleanPreferencesKey("auto_start_prompt_shown")
     val MANUAL_SYNC_ENABLED = booleanPreferencesKey("manual_sync_enabled")
     val LAST_SYNC_TIMESTAMP = longPreferencesKey("last_sync_timestamp")
     val APP_ICON_VARIANT = stringPreferencesKey("app_icon_variant")
@@ -72,7 +83,7 @@ class SettingsDataStore(private val context: Context) {
       accentOverrideHex = if (hasAccent) p[Keys.ACCENT_OVERRIDE] else null,
       customSecondaryHex = if (hasSecondary) p[Keys.CUSTOM_SECONDARY] else null,
       forceHighRefreshRate = p[Keys.FORCE_HIGH_REFRESH] ?: false,
-      viewMode = ViewMode.fromId(p[Keys.VIEW_MODE] ?: ViewMode.STANDARD_CARD.id),
+      viewMode = ViewMode.fromId(p[Keys.VIEW_MODE] ?: ViewMode.GRID.id),
       cardCornerRadiusDp = p[Keys.CARD_RADIUS] ?: 16,
       cardDensityCompact = p[Keys.CARD_DENSITY_COMPACT] ?: false,
       itemSpacingDp = p[Keys.ITEM_SPACING] ?: 12,
@@ -88,10 +99,20 @@ class SettingsDataStore(private val context: Context) {
       autoResumeMedia = p[Keys.AUTO_RESUME_MEDIA] ?: true,
       defaultSleepTimerMinutes = p[Keys.SLEEP_TIMER_MINUTES] ?: 30,
       downloadTreeUri = p[Keys.DOWNLOAD_TREE_URI],
-      maxConcurrentDownloads = (p[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 4),
+      saveToPublicDownloads = p[Keys.SAVE_TO_PUBLIC_DOWNLOADS] ?: true,
+      maxConcurrentDownloads = (p[Keys.MAX_CONCURRENT_DOWNLOADS] ?: 2).coerceIn(1, 5),
+      downloadThreads = (p[Keys.DOWNLOAD_THREADS] ?: 2).coerceIn(1, 4),
       wifiOnlyDownloads = p[Keys.WIFI_ONLY_DOWNLOADS] ?: false,
       downloadNotifications = p[Keys.DOWNLOAD_NOTIFICATIONS] ?: true,
       autoRetryDownloads = p[Keys.AUTO_RETRY_DOWNLOADS] ?: true,
+      downloadMaxRetries = (p[Keys.DOWNLOAD_MAX_RETRIES] ?: 3).coerceIn(1, 5),
+      downloadRetryDelaySec = (p[Keys.DOWNLOAD_RETRY_DELAY_SEC] ?: 5).coerceIn(3, 60),
+      proxyMode = ProxyMode.fromId(p[Keys.PROXY_MODE] ?: ProxyMode.NONE.id),
+      proxyHost = p[Keys.PROXY_HOST] ?: "",
+      proxyPort = (p[Keys.PROXY_PORT] ?: 8080).coerceIn(1, 65535),
+      proxyUsername = p[Keys.PROXY_USERNAME] ?: "",
+      proxyPassword = p[Keys.PROXY_PASSWORD] ?: "",
+      autoStartPromptShown = p[Keys.AUTO_START_PROMPT_SHOWN] ?: false,
       manualSyncEnabled = p[Keys.MANUAL_SYNC_ENABLED] ?: false,
       lastSyncTimestamp = p[Keys.LAST_SYNC_TIMESTAMP] ?: 0L,
       appIconVariantId = p[Keys.APP_ICON_VARIANT] ?: "indigo"
@@ -105,12 +126,8 @@ class SettingsDataStore(private val context: Context) {
     it[Keys.DYNAMIC_COLOR] = enabled
     if (enabled) it[Keys.MONOCHROME_MODE] = false
   }
-  suspend fun setPureBlackDarkMode(enabled: Boolean) = edit {
-    it[Keys.PURE_BLACK_DARK] = enabled
-  }
-  suspend fun setForceHighRefreshRate(enabled: Boolean) = edit {
-    it[Keys.FORCE_HIGH_REFRESH] = enabled
-  }
+  suspend fun setPureBlackDarkMode(enabled: Boolean) = edit { it[Keys.PURE_BLACK_DARK] = enabled }
+  suspend fun setForceHighRefreshRate(enabled: Boolean) = edit { it[Keys.FORCE_HIGH_REFRESH] = enabled }
   suspend fun setMonochromeMode(enabled: Boolean) = edit {
     it[Keys.MONOCHROME_MODE] = enabled
     if (enabled) {
@@ -129,7 +146,6 @@ class SettingsDataStore(private val context: Context) {
     it[Keys.MONOCHROME_MODE] = (preset == ColorPalettePreset.MONOCHROME)
     it[Keys.DYNAMIC_COLOR] = false
   }
-
   suspend fun setAccentOverride(hex: Long?) = edit {
     if (hex == null) {
       it[Keys.HAS_ACCENT_OVERRIDE] = false
@@ -140,7 +156,6 @@ class SettingsDataStore(private val context: Context) {
       it[Keys.DYNAMIC_COLOR] = false
     }
   }
-
   suspend fun setCustomPalette(primaryHex: Long, secondaryHex: Long?) = edit {
     it[Keys.DYNAMIC_COLOR] = false
     it[Keys.MONOCHROME_MODE] = false
@@ -172,10 +187,28 @@ class SettingsDataStore(private val context: Context) {
   suspend fun setDownloadTreeUri(uri: String?) = edit {
     if (uri == null) it.remove(Keys.DOWNLOAD_TREE_URI) else it[Keys.DOWNLOAD_TREE_URI] = uri
   }
-  suspend fun setMaxConcurrentDownloads(count: Int) = edit { it[Keys.MAX_CONCURRENT_DOWNLOADS] = count.coerceIn(1, 4) }
+  suspend fun setSaveToPublicDownloads(enabled: Boolean) = edit { it[Keys.SAVE_TO_PUBLIC_DOWNLOADS] = enabled }
+  suspend fun setMaxConcurrentDownloads(count: Int) = edit { it[Keys.MAX_CONCURRENT_DOWNLOADS] = count.coerceIn(1, 5) }
+  suspend fun setDownloadThreads(threads: Int) = edit { it[Keys.DOWNLOAD_THREADS] = threads.coerceIn(1, 4) }
   suspend fun setWifiOnlyDownloads(wifiOnly: Boolean) = edit { it[Keys.WIFI_ONLY_DOWNLOADS] = wifiOnly }
   suspend fun setDownloadNotifications(enabled: Boolean) = edit { it[Keys.DOWNLOAD_NOTIFICATIONS] = enabled }
   suspend fun setAutoRetryDownloads(enabled: Boolean) = edit { it[Keys.AUTO_RETRY_DOWNLOADS] = enabled }
+  suspend fun setDownloadMaxRetries(retries: Int) = edit { it[Keys.DOWNLOAD_MAX_RETRIES] = retries.coerceIn(1, 5) }
+  suspend fun setDownloadRetryDelaySec(sec: Int) = edit { it[Keys.DOWNLOAD_RETRY_DELAY_SEC] = sec.coerceIn(3, 60) }
+  suspend fun setProxySettings(
+    mode: ProxyMode,
+    host: String,
+    port: Int,
+    username: String,
+    password: String
+  ) = edit {
+    it[Keys.PROXY_MODE] = mode.id
+    it[Keys.PROXY_HOST] = host.trim()
+    it[Keys.PROXY_PORT] = port.coerceIn(1, 65535)
+    it[Keys.PROXY_USERNAME] = username.trim()
+    it[Keys.PROXY_PASSWORD] = password
+  }
+  suspend fun setAutoStartPromptShown(shown: Boolean) = edit { it[Keys.AUTO_START_PROMPT_SHOWN] = shown }
   suspend fun setManualSyncEnabled(enabled: Boolean) = edit { it[Keys.MANUAL_SYNC_ENABLED] = enabled }
   suspend fun setLastSyncTimestamp(ts: Long) = edit { it[Keys.LAST_SYNC_TIMESTAMP] = ts }
   suspend fun setAppIconVariant(id: String) = edit { it[Keys.APP_ICON_VARIANT] = id }
@@ -215,10 +248,19 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.PLAYBACK_SPEED] = prefs.defaultPlaybackSpeed
       p[Keys.AUTO_RESUME_MEDIA] = prefs.autoResumeMedia
       p[Keys.SLEEP_TIMER_MINUTES] = prefs.defaultSleepTimerMinutes
+      p[Keys.SAVE_TO_PUBLIC_DOWNLOADS] = prefs.saveToPublicDownloads
       p[Keys.MAX_CONCURRENT_DOWNLOADS] = prefs.maxConcurrentDownloads
+      p[Keys.DOWNLOAD_THREADS] = prefs.downloadThreads
       p[Keys.WIFI_ONLY_DOWNLOADS] = prefs.wifiOnlyDownloads
       p[Keys.DOWNLOAD_NOTIFICATIONS] = prefs.downloadNotifications
       p[Keys.AUTO_RETRY_DOWNLOADS] = prefs.autoRetryDownloads
+      p[Keys.DOWNLOAD_MAX_RETRIES] = prefs.downloadMaxRetries
+      p[Keys.DOWNLOAD_RETRY_DELAY_SEC] = prefs.downloadRetryDelaySec
+      p[Keys.PROXY_MODE] = prefs.proxyMode.id
+      p[Keys.PROXY_HOST] = prefs.proxyHost
+      p[Keys.PROXY_PORT] = prefs.proxyPort
+      p[Keys.PROXY_USERNAME] = prefs.proxyUsername
+      p[Keys.PROXY_PASSWORD] = prefs.proxyPassword
     }
   }
 

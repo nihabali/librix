@@ -1,48 +1,62 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,7 +65,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,106 +89,166 @@ fun AudioPlayerScreen(
   modifier: Modifier = Modifier
 ) {
   val state by mediaController.state.collectAsStateWithLifecycle()
+  val context = LocalContext.current
   var showSpeedDialog by remember { mutableStateOf(false) }
   var showSleepDialog by remember { mutableStateOf(false) }
+  var showQueueSheet by remember { mutableStateOf(false) }
+
+  val primaryTint = MaterialTheme.colorScheme.primary
+  val bgBase = MaterialTheme.colorScheme.background
+  val ambientBrush = remember(primaryTint, bgBase) {
+    Brush.verticalGradient(
+      colors = listOf(
+        primaryTint.copy(alpha = 0.22f),
+        bgBase,
+        bgBase
+      )
+    )
+  }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
+    containerColor = Color.Transparent,
     topBar = {
       TopAppBar(
-        title = { Text("Now Playing", maxLines = 1) },
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
+        title = {
+          Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+            Text(
+              text = "NOW PLAYING",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1
+            )
+            if (state.playlist.size > 1) {
+              Text(
+                text = "Track ${state.currentIndex + 1} of ${state.playlist.size}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
+              )
+            }
+          }
+        },
         navigationIcon = {
-          IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+          IconButton(onClick = onBack, modifier = Modifier.testTag("audio_back_btn")) {
+            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Minimize player", modifier = Modifier.size(30.dp))
           }
         },
         actions = {
-          IconButton(onClick = { showSpeedDialog = true }) {
-            Icon(Icons.Default.Speed, contentDescription = "Playback speed")
-          }
-          IconButton(onClick = { showSleepDialog = true }) {
-            Icon(
-              imageVector = Icons.Default.Bedtime,
-              contentDescription = "Sleep timer",
-              tint = if (state.sleepTimerRemainingSec != null) {
-                MaterialTheme.colorScheme.primary
-              } else MaterialTheme.colorScheme.onSurface
-            )
+          IconButton(
+            onClick = {
+              val url = FormatUtils.detailsUrlFor(state.identifier)
+              val share = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, state.trackTitle)
+                putExtra(Intent.EXTRA_TEXT, "${state.trackTitle} — ${state.creator}\n$url")
+              }
+              context.startActivity(Intent.createChooser(share, "Share audio"))
+            }
+          ) {
+            Icon(Icons.Default.Share, contentDescription = "Share audio")
           }
         }
       )
     }
   ) { innerPadding ->
-    if (!state.hasActiveMedia) {
-      EmptyStateView(
-        icon = Icons.Default.GraphicEq,
-        title = "Nothing playing",
-        subtitle = "Select an audio recording or audiobook from Internet Archive to start listening.",
-        modifier = Modifier.padding(innerPadding)
-      )
-      return@Scaffold
-    }
-
-    LazyColumn(
+    Box(
       modifier = Modifier
         .fillMaxSize()
-        .padding(innerPadding),
-      contentPadding = PaddingValues(20.dp),
-      verticalArrangement = Arrangement.spacedBy(16.dp)
+        .background(ambientBrush)
     ) {
-      item {
-        Column(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalAlignment = Alignment.CenterHorizontally
+      if (!state.hasActiveMedia) {
+        EmptyStateView(
+          icon = Icons.Default.GraphicEq,
+          title = "Nothing playing",
+          subtitle = "Pick an audio track or audiobook to start listening.",
+          modifier = Modifier.padding(innerPadding)
+        )
+        return@Box
+      }
+
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(innerPadding)
+          .padding(horizontal = 24.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+      ) {
+        // Artwork hero (balanced and generously sized even for single-track items)
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth(),
+          contentAlignment = Alignment.Center
         ) {
           ArchiveThumbnail(
             url = state.thumbnailUrl,
             mediaType = "audio",
             contentDescription = state.itemTitle,
             modifier = Modifier
-              .size(220.dp)
-              .clip(RoundedCornerShape(20.dp))
+              .widthIn(max = 310.dp)
+              .fillMaxWidth(0.86f)
+              .aspectRatio(1f)
+              .shadow(elevation = 18.dp, shape = RoundedCornerShape(28.dp))
+              .clip(RoundedCornerShape(28.dp))
           )
-          Spacer(Modifier.height(16.dp))
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Track metadata
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalAlignment = Alignment.CenterHorizontally
+        ) {
           Text(
             text = state.trackTitle,
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
           )
           Spacer(Modifier.height(4.dp))
           Text(
-            text = "${state.itemTitle} • ${state.creator}",
+            text = listOf(state.creator, state.itemTitle).filter { it.isNotBlank() }.distinct().joinToString(" • "),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
           state.sleepTimerRemainingSec?.let { sec ->
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             Surface(
               color = MaterialTheme.colorScheme.primaryContainer,
               shape = RoundedCornerShape(99.dp)
             ) {
               Text(
-                text = "Sleep timer: ${FormatUtils.formatDurationMs(sec * 1000L)}",
+                text = "Sleep timer • ${FormatUtils.formatDurationMs(sec * 1000L)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
               )
             }
           }
         }
-      }
 
-      // Seek bar
-      item {
+        Spacer(Modifier.height(16.dp))
+
+        // Seekbar + timestamps
         val duration = state.durationMs.coerceAtLeast(1L)
         Column(modifier = Modifier.fillMaxWidth()) {
           Slider(
             value = state.positionMs.toFloat().coerceIn(0f, duration.toFloat()),
             onValueChange = { mediaController.seekTo(it.toLong()) },
-            valueRange = 0f..duration.toFloat()
+            valueRange = 0f..duration.toFloat(),
+            colors = SliderDefaults.colors(
+              thumbColor = MaterialTheme.colorScheme.primary,
+              activeTrackColor = MaterialTheme.colorScheme.primary
+            )
           )
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -176,23 +256,26 @@ fun AudioPlayerScreen(
           ) {
             Text(
               text = FormatUtils.formatDurationMs(state.positionMs),
-              style = MaterialTheme.typography.labelSmall
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
               text = "${state.speed}x",
-              style = MaterialTheme.typography.labelSmall,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.Medium,
               color = MaterialTheme.colorScheme.primary
             )
             Text(
               text = FormatUtils.formatDurationMs(state.durationMs),
-              style = MaterialTheme.typography.labelSmall
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
             )
           }
         }
-      }
 
-      // Transport Controls
-      item {
+        Spacer(Modifier.height(10.dp))
+
+        // Primary transport controls
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceEvenly,
@@ -206,27 +289,25 @@ fun AudioPlayerScreen(
             )
           }
           IconButton(onClick = { mediaController.skipPrevious() }) {
-            Icon(Icons.Default.SkipPrevious, contentDescription = "Previous track")
-          }
-          IconButton(onClick = { mediaController.seekTo((state.positionMs - 10_000L).coerceAtLeast(0L)) }) {
-            Icon(Icons.Default.Replay10, contentDescription = "Back 10 seconds")
+            Icon(Icons.Default.SkipPrevious, contentDescription = "Previous track", modifier = Modifier.size(30.dp))
           }
           FilledIconButton(
             onClick = { mediaController.togglePlayPause() },
             shape = CircleShape,
-            modifier = Modifier.size(64.dp)
+            colors = IconButtonDefaults.filledIconButtonColors(
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary
+            ),
+            modifier = Modifier.size(72.dp).testTag("audio_play_pause_btn")
           ) {
             Icon(
               imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
               contentDescription = if (state.isPlaying) "Pause" else "Play",
-              modifier = Modifier.size(32.dp)
+              modifier = Modifier.size(38.dp)
             )
           }
-          IconButton(onClick = { mediaController.seekTo(state.positionMs + 30_000L) }) {
-            Icon(Icons.Default.Forward30, contentDescription = "Forward 30 seconds")
-          }
           IconButton(onClick = { mediaController.skipNext() }) {
-            Icon(Icons.Default.SkipNext, contentDescription = "Next track")
+            Icon(Icons.Default.SkipNext, contentDescription = "Next track", modifier = Modifier.size(30.dp))
           }
           IconButton(onClick = { mediaController.cycleRepeatMode() }) {
             Icon(
@@ -236,49 +317,141 @@ fun AudioPlayerScreen(
             )
           }
         }
-      }
 
-      // Playlist / Chapters
-      if (state.playlist.size > 1) {
-        item {
-          Text(
-            text = "Tracks & Chapters (${state.playlist.size})",
-            style = MaterialTheme.typography.titleMedium
-          )
-        }
-        itemsIndexed(state.playlist) { idx, track ->
-          val active = idx == state.currentIndex
-          Surface(
-            color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f) else MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(10.dp),
+        Spacer(Modifier.height(12.dp))
+
+        // Compact utility strip (open-source music player style)
+        Surface(
+          color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.9f),
+          shape = RoundedCornerShape(20.dp),
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Row(
             modifier = Modifier
               .fillMaxWidth()
-              .clickable { mediaController.jumpToIndex(idx) }
+              .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
           ) {
-            Row(
-              modifier = Modifier.padding(12.dp),
-              verticalAlignment = Alignment.CenterVertically
+            IconButton(onClick = { mediaController.seekTo((state.positionMs - 10_000L).coerceAtLeast(0L)) }) {
+              Icon(Icons.Default.Replay10, contentDescription = "Back 10 seconds")
+            }
+            IconButton(onClick = { showSpeedDialog = true }) {
+              Icon(Icons.Default.Speed, contentDescription = "Playback speed")
+            }
+            IconButton(onClick = { showSleepDialog = true }) {
+              Icon(
+                imageVector = Icons.Default.Bedtime,
+                contentDescription = "Sleep timer",
+                tint = if (state.sleepTimerRemainingSec != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+              )
+            }
+            IconButton(
+              onClick = {
+                val track = state.playlist.getOrNull(state.currentIndex)
+                if (track != null) {
+                  runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                      setDataAndType(Uri.parse(track.uri), "audio/*")
+                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(Intent.createChooser(intent, "Open audio in another app"))
+                  }
+                }
+              }
             ) {
-              Text(
-                text = "${idx + 1}.",
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.width(28.dp)
+              Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "Open in another app")
+            }
+            IconButton(onClick = { showQueueSheet = true }, modifier = Modifier.testTag("audio_queue_btn")) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                contentDescription = "View playlist queue (${state.playlist.size})",
+                tint = if (state.playlist.size > 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
               )
-              Text(
-                text = track.title,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-              )
-              if (active) {
-                Icon(
-                  Icons.Default.GraphicEq,
-                  contentDescription = "Currently playing",
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(18.dp)
-                )
+            }
+            IconButton(onClick = { mediaController.seekTo(state.positionMs + 10_000L) }) {
+              Icon(Icons.Default.Forward10, contentDescription = "Forward 10 seconds")
+            }
+          }
+        }
+
+        Spacer(Modifier.height(8.dp))
+      }
+    }
+
+    // Queue / Tracks Bottom Sheet
+    if (showQueueSheet) {
+      ModalBottomSheet(onDismissRequest = { showQueueSheet = false }) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 20.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Text(
+              text = "Queue (${state.playlist.size})",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.SemiBold
+            )
+            TextButton(
+              onClick = {
+                showQueueSheet = false
+                mediaController.stopAndClear()
+                onBack()
+              }
+            ) {
+              Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Stop & Clear")
+            }
+          }
+          LazyColumn(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+          ) {
+            itemsIndexed(state.playlist) { idx, track ->
+              val active = idx == state.currentIndex
+              Surface(
+                color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                else MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable {
+                    mediaController.jumpToIndex(idx)
+                    showQueueSheet = false
+                  }
+              ) {
+                Row(
+                  modifier = Modifier.padding(12.dp),
+                  verticalAlignment = Alignment.CenterVertically
+                ) {
+                  Text(
+                    text = "${idx + 1}.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.width(28.dp)
+                  )
+                  Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                  )
+                  if (active) {
+                    Icon(
+                      Icons.Default.GraphicEq,
+                      contentDescription = "Playing",
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp)
+                    )
+                  }
+                }
               }
             }
           }
@@ -287,7 +460,7 @@ fun AudioPlayerScreen(
     }
 
     if (showSpeedDialog) {
-      val speeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+      val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
       AlertDialog(
         onDismissRequest = { showSpeedDialog = false },
         title = { Text("Playback Speed") },
@@ -309,7 +482,7 @@ fun AudioPlayerScreen(
     }
 
     if (showSleepDialog) {
-      val options = listOf<Int?>(null, 15, 30, 45, 60)
+      val options = listOf<Int?>(null, 15, 30, 45, 60, 90)
       AlertDialog(
         onDismissRequest = { showSleepDialog = false },
         title = { Text("Sleep Timer") },

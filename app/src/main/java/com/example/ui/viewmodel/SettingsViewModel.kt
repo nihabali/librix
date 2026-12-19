@@ -8,10 +8,13 @@ import com.example.core.AppIconVariant
 import com.example.core.FormatUtils
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.ColorPalettePreset
+import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReaderTheme
 import com.example.domain.model.ReadingFontFamily
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ViewMode
+import com.example.network.NetworkModule
+import com.example.network.ProxyConfig
 import com.example.repository.LibraryRepository
 import com.example.settings.SettingsDataStore
 import java.io.File
@@ -90,7 +93,6 @@ class SettingsViewModel(
   }
   fun setForceHighRefreshRate(enabled: Boolean) = viewModelScope.launch {
     settingsDataStore.setForceHighRefreshRate(enabled)
-    _feedback.value = if (enabled) "High refresh rate enabled." else "Using default adaptive refresh rate."
   }
   fun setViewMode(mode: ViewMode) = viewModelScope.launch { settingsDataStore.setViewMode(mode) }
   fun setCardCornerRadius(dp: Int) = viewModelScope.launch { settingsDataStore.setCardCornerRadius(dp) }
@@ -108,11 +110,42 @@ class SettingsViewModel(
   fun setAutoResumeMedia(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setAutoResumeMedia(enabled) }
   fun setDefaultSleepTimer(minutes: Int) = viewModelScope.launch { settingsDataStore.setDefaultSleepTimer(minutes) }
   fun setDownloadTreeUri(uri: String?) = viewModelScope.launch { settingsDataStore.setDownloadTreeUri(uri) }
+  fun setSaveToPublicDownloads(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setSaveToPublicDownloads(enabled) }
   fun setMaxConcurrentDownloads(count: Int) = viewModelScope.launch { settingsDataStore.setMaxConcurrentDownloads(count) }
+  fun setDownloadThreads(threads: Int) = viewModelScope.launch { settingsDataStore.setDownloadThreads(threads) }
   fun setWifiOnlyDownloads(wifiOnly: Boolean) = viewModelScope.launch { settingsDataStore.setWifiOnlyDownloads(wifiOnly) }
   fun setDownloadNotifications(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setDownloadNotifications(enabled) }
   fun setAutoRetryDownloads(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setAutoRetryDownloads(enabled) }
+  fun setDownloadMaxRetries(retries: Int) = viewModelScope.launch { settingsDataStore.setDownloadMaxRetries(retries) }
+  fun setDownloadRetryDelaySec(sec: Int) = viewModelScope.launch { settingsDataStore.setDownloadRetryDelaySec(sec) }
   fun setManualSyncEnabled(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setManualSyncEnabled(enabled) }
+
+  fun saveProxySettings(
+    mode: ProxyMode,
+    host: String,
+    portText: String,
+    username: String,
+    password: String
+  ) {
+    val parsedPort = portText.toIntOrNull()?.coerceIn(1, 65535) ?: 8080
+    viewModelScope.launch {
+      settingsDataStore.setProxySettings(mode, host, parsedPort, username, password)
+      NetworkModule.applyProxy(
+        ProxyConfig(
+          mode = mode,
+          host = host.trim(),
+          port = parsedPort,
+          username = username.trim(),
+          password = password
+        )
+      )
+      _feedback.value = if (mode == ProxyMode.NONE) {
+        "Proxy disabled."
+      } else {
+        "${mode.label} proxy saved (${host.trim()}:$parsedPort)."
+      }
+    }
+  }
 
   fun selectAppIcon(variant: AppIconVariant) {
     viewModelScope.launch {

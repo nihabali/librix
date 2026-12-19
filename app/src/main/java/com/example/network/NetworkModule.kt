@@ -1,15 +1,78 @@
 package com.example.network
 
+import android.content.Context
+import com.example.domain.model.ProxyMode
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.util.concurrent.TimeUnit
+import okhttp3.Authenticator
+import okhttp3.Cache
+import okhttp3.ConnectionPool
+import okhttp3.Credentials
+import okhttp3.Dispatcher
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.ResponseBody
 import retrofit2.Retrofit
 
+data class ProxyConfig(
+  val mode: ProxyMode = ProxyMode.NONE,
+  val host: String = "",
+  val port: Int = 8080,
+  val username: String = "",
+  val password: String = ""
+)
+
 object NetworkModule {
 
   private const val USER_AGENT = "Librix/1.0 (Android; Native Internet Archive Client)"
+
+  @Volatile
+  private var cacheDir: File? = null
+
+  @Volatile
+  private var httpCache: Cache? = null
+
+  @Volatile
+  private var currentProxy: ProxyConfig = ProxyConfig()
+
+  @Volatile
+  private var apiClientInstance: OkHttpClient = buildApiClient(ProxyConfig(), null)
+
+  @Volatile
+  private var downloadClientInstance: OkHttpClient = buildDownloadClient(ProxyConfig())
+
+  @Volatile
+  private var imageClientInstance: OkHttpClient = buildImageClient(ProxyConfig(), null)
+
+  val okHttpClient: OkHttpClient
+    get() = apiClientInstance
+
+  val downloadOkHttpClient: OkHttpClient
+    get() = downloadClientInstance
+
+  val imageOkHttpClient: OkHttpClient
+    get() = imageClientInstance
+
+  fun init(context: Context, proxy: ProxyConfig = ProxyConfig()) {
+    val dir = File(context.applicationContext.cacheDir, "http_cache")
+    if (!dir.exists()) dir.mkdirs()
+    cacheDir = dir
+    if (httpCache == null) {
+      httpCache = Cache(dir, 24L * 1024L * 1024L) // 24 MB HTTP disk cache
+    }
+    applyProxy(proxy)
+  }
+
+  fun applyProxy(proxy: ProxyConfig) {
+    if (proxy == currentProxy && httpCache != null) return
+    currentProxy = proxy
+    apiClientInstance = buildApiClient(proxy, httpCache)
+    downloadClientInstance = buildDownloadClient(proxy)
+    imageClientInstance = buildImageClient(proxy, httpCache)
+  }
 
   private class ArchiveRateLimitInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
@@ -22,7 +85,7 @@ object NetworkModule {
       var attempt = 0
       while ((response.code == 429 || response.code == 503) && attempt < 2) {
         attempt++
-        val retryAfterSec = response.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 8L) ?: (attempt * 2L)
+        val retryAfterSec = response.header("Retry-After")?.toLongOrNull()?.coerceIn(1L, 5L) ?: (attempt * 1L)
         response.close()
         try {
           Thread.sleep(retryAfterSec * 1000L)
@@ -35,25 +98,62 @@ object NetworkModule {
     }
   }
 
-  val okHttpClient: OkHttpClient by lazy {
-    OkHttpClient.Builder()
-      .connectTimeout(25, TimeUnit.SECONDS)
-      .readTimeout(45, TimeUnit.SECONDS)
-      .writeTimeout(30, TimeUnit.SECONDS)
+  private fun OkHttpClient.Builder.applyProxyConfig(proxyConfig: ProxyConfig): OkHttpClient.Builder {
+    val host = proxyConfig.host.trim()
+    val port = proxyConfig.port.coerceIn(1, 65535)
+    if (proxyConfig.mode != ProxyMode.NONE && host.isNotBlank()) {
+      val type = when (proxyConfig.mode) {
+        ProxyMode.HTTP -> Proxy.Type.HTTP
+        ProxyMode.SOCKS5 -> Proxy.Type.SOCKS
+        ProxyMode.NONE -> Proxy.Type.DIRECT
+      }
+      proxy(Proxy(type, InetSocketAddress(host, port)))
+      if (proxyConfig.username.isNotBlank()) {
+        val credential = Credentials.basic(proxyConfig.username, proxyConfig.password)
+        proxyAuthenticator(Authenticator { _, response ->
+          if (response.request.header("Proxy-Authorization") != null) null
+          else response.request.newBuilder().header("Proxy-Authorization", credential).build()
+        })
+      }
+    }
+    return this
+  }
+
+  private fun buildSharedDispatcher(): Dispatcher = Dispatcher().apply {
+    maxRequests = 32
+    maxRequestsPerHost = 12
+  }
+
+  private fun buildApiClient(proxyConfig: ProxyConfig, cache: Cache?): OkHttpClient {
+    return OkHttpClient.Builder()
+      .dispatcher(buildSharedDispatcher())
+      .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+      .connectTimeout(15, TimeUnit.SECONDS)
+      .readTimeout(28, TimeUnit.SECONDS)
+      .writeTimeout(20, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .retryOnConnectionFailure(true)
+      .apply { if (cache != null) cache(cache) }
+      .applyProxyConfig(proxyConfig)
       .addInterceptor(ArchiveRateLimitInterceptor())
       .build()
   }
 
-  val downloadOkHttpClient: OkHttpClient by lazy {
-    OkHttpClient.Builder()
-      .connectTimeout(30, TimeUnit.SECONDS)
-      .readTimeout(90, TimeUnit.SECONDS)
+  private fun buildImageClient(proxyConfig: ProxyConfig, cache: Cache?): OkHttpClient {
+    return OkHttpClient.Builder()
+      .dispatcher(Dispatcher().apply {
+        maxRequests = 32
+        maxRequestsPerHost = 12
+      })
+      .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
+      .connectTimeout(12, TimeUnit.SECONDS)
+      .readTimeout(20, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .retryOnConnectionFailure(true)
+      .apply { if (cache != null) cache(cache) }
+      .applyProxyConfig(proxyConfig)
       .addInterceptor { chain ->
         val req = chain.request().newBuilder()
           .header("User-Agent", USER_AGENT)
@@ -63,17 +163,44 @@ object NetworkModule {
       .build()
   }
 
+  private fun buildDownloadClient(proxyConfig: ProxyConfig): OkHttpClient {
+    return OkHttpClient.Builder()
+      .dispatcher(Dispatcher().apply {
+        maxRequests = 24
+        maxRequestsPerHost = 12
+      })
+      .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
+      .connectTimeout(25, TimeUnit.SECONDS)
+      .readTimeout(90, TimeUnit.SECONDS)
+      .followRedirects(true)
+      .followSslRedirects(true)
+      .retryOnConnectionFailure(true)
+      .applyProxyConfig(proxyConfig)
+      .addInterceptor { chain ->
+        val req = chain.request().newBuilder()
+          .header("User-Agent", USER_AGENT)
+          .build()
+        chain.proceed(req)
+      }
+      .build()
+  }
+
+  // Dynamic Call.Factory ensures Retrofit always uses the latest proxy-configured client
+  private val dynamicApiCallFactory = okhttp3.Call.Factory { request ->
+    apiClientInstance.newCall(request)
+  }
+
   val archiveRetrofit: Retrofit by lazy {
     Retrofit.Builder()
       .baseUrl("https://archive.org/")
-      .client(okHttpClient)
+      .callFactory(dynamicApiCallFactory)
       .build()
   }
 
   val waybackRetrofit: Retrofit by lazy {
     Retrofit.Builder()
       .baseUrl("https://web.archive.org/")
-      .client(okHttpClient)
+      .callFactory(dynamicApiCallFactory)
       .build()
   }
 

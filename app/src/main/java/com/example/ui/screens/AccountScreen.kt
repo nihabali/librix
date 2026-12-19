@@ -391,17 +391,6 @@ fun AccountScreen(
                   Spacer(Modifier.width(4.dp))
                   Text("Edit Profile", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-
-                IconButton(
-                  onClick = { onOpenBrowserUrl("https://archive.org/details/@${account.username}") },
-                  modifier = Modifier.testTag("public_profile_btn")
-                ) {
-                  Icon(
-                    Icons.Default.Public,
-                    contentDescription = "Open public Internet Archive profile",
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                  )
-                }
               }
 
               if (preferences.lastSyncTimestamp > 0L) {

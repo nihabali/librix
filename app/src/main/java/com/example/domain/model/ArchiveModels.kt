@@ -34,13 +34,21 @@ enum class SortOption(val id: String, val label: String, val apiSort: String) {
 }
 
 enum class ViewMode(val id: String, val label: String) {
-  STANDARD_CARD("standard", "Standard Card View"),
-  COMPACT_CARD("compact", "Compact Card View"),
+  STANDARD_CARD("standard", "Grid View"),
+  COMPACT_CARD("compact", "List View"),
   LIST("list", "List View"),
   GRID("grid", "Grid View");
 
+  val isGrid: Boolean get() = this == GRID || this == STANDARD_CARD
+
   companion object {
-    fun fromId(id: String): ViewMode = entries.firstOrNull { it.id == id } ?: STANDARD_CARD
+    val displayEntries: List<ViewMode> = listOf(GRID, LIST)
+
+    fun fromId(id: String): ViewMode = when (id) {
+      "list", "compact" -> LIST
+      "grid", "standard" -> GRID
+      else -> GRID
+    }
   }
 }
 

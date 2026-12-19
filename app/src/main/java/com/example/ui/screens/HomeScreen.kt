@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,7 +10,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,19 +20,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.ViewAgenda
-import androidx.compose.material.icons.filled.ViewModule
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,7 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -79,11 +71,15 @@ fun HomeScreen(
   onOpenViewAll: (title: String, query: String) -> Unit,
   onShareItem: (ArchiveItem) -> Unit,
   onOpenOnWeb: (ArchiveItem) -> Unit,
+  onOpenInAnotherApp: (ArchiveItem) -> Unit = onOpenOnWeb,
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
-  var viewMenuExpanded by remember { mutableStateOf(false) }
+  val collections by viewModel.collections.collectAsStateWithLifecycle()
+  var collectionTargetItem by remember { mutableStateOf<ArchiveItem?>(null) }
+
+  val isGrid = preferences.viewMode.isGrid
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -107,7 +103,9 @@ fun HomeScreen(
             Text(
               text = "Librix",
               style = MaterialTheme.typography.headlineMedium,
-              fontWeight = FontWeight.Normal
+              fontWeight = FontWeight.Normal,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
         },
@@ -124,18 +122,16 @@ fun HomeScreen(
           ) {
             Icon(Icons.Default.Refresh, contentDescription = "Refresh Home")
           }
+          // Single-tap toggle between Grid and List
           IconButton(
-            onClick = { viewMenuExpanded = true },
+            onClick = {
+              viewModel.setViewMode(if (isGrid) ViewMode.LIST else ViewMode.GRID)
+            },
             modifier = Modifier.testTag("home_view_options_btn")
           ) {
             Icon(
-              imageVector = when (preferences.viewMode) {
-                ViewMode.GRID -> Icons.Default.GridView
-                ViewMode.LIST -> Icons.AutoMirrored.Filled.ViewList
-                ViewMode.COMPACT_CARD -> Icons.Default.ViewModule
-                ViewMode.STANDARD_CARD -> Icons.Default.ViewAgenda
-              },
-              contentDescription = "View Options"
+              imageVector = if (isGrid) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+              contentDescription = if (isGrid) "Switch to List view" else "Switch to Grid view"
             )
           }
           IconButton(
@@ -144,7 +140,7 @@ fun HomeScreen(
           ) {
             Icon(
               imageVector = Icons.Default.AccountCircle,
-              contentDescription = if (isSignedIn) "Signed-in Account" else "Account and Guest Mode",
+              contentDescription = if (isSignedIn) "Signed-in Profile" else "Account and Guest Mode",
               tint = if (isSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
             )
           }
@@ -183,7 +179,9 @@ fun HomeScreen(
             Text(
               text = "Search books, audio, video, software…",
               style = MaterialTheme.typography.bodyMedium,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
             )
           }
         }
@@ -199,7 +197,7 @@ fun HomeScreen(
             FilterChip(
               selected = uiState.selectedCategory == cat,
               onClick = { viewModel.selectCategory(cat) },
-              label = { Text(cat.label) },
+              label = { Text(cat.label, maxLines = 1, softWrap = false) },
               modifier = Modifier.testTag("home_cat_${cat.id}")
             )
           }
@@ -210,8 +208,8 @@ fun HomeScreen(
         is AppResult.Loading -> {
           item {
             LoadingStateView(
-              message = "Loading Internet Archive catalog…",
-              viewMode = preferences.viewMode,
+              message = "Loading catalog…",
+              viewMode = if (isGrid) ViewMode.GRID else ViewMode.LIST,
               gridColumns = preferences.gridColumns,
               cardCornerRadiusDp = preferences.cardCornerRadiusDp,
               itemSpacingDp = preferences.itemSpacingDp
@@ -263,17 +261,19 @@ fun HomeScreen(
               }
             }
 
-            if (preferences.viewMode == ViewMode.LIST || preferences.viewMode == ViewMode.COMPACT_CARD) {
+            if (!isGrid) {
               items(section.items.take(4), key = { "${section.title}_${it.identifier}" }) { item ->
                 ArchiveItemCard(
                   item = item,
                   isFavorite = item.identifier in favoriteIds,
-                  viewMode = preferences.viewMode,
+                  viewMode = ViewMode.LIST,
                   preferences = preferences,
                   onClick = { onOpenItem(item.identifier) },
                   onToggleFavorite = { viewModel.toggleFavorite(item) },
                   onShare = { onShareItem(item) },
                   onOpenOnWeb = { onOpenOnWeb(item) },
+                  onAddToCollection = { collectionTargetItem = item },
+                  onOpenInAnotherApp = { onOpenInAnotherApp(item) },
                   modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
@@ -281,7 +281,6 @@ fun HomeScreen(
               }
             } else {
               item(key = "row_${section.title}") {
-                val cardWidth = if (preferences.viewMode == ViewMode.GRID) 168.dp else 220.dp
                 LazyRow(
                   contentPadding = PaddingValues(horizontal = 16.dp),
                   horizontalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp)
@@ -290,13 +289,15 @@ fun HomeScreen(
                     ArchiveItemCard(
                       item = item,
                       isFavorite = item.identifier in favoriteIds,
-                      viewMode = preferences.viewMode,
+                      viewMode = ViewMode.GRID,
                       preferences = preferences,
                       onClick = { onOpenItem(item.identifier) },
                       onToggleFavorite = { viewModel.toggleFavorite(item) },
                       onShare = { onShareItem(item) },
                       onOpenOnWeb = { onOpenOnWeb(item) },
-                      modifier = Modifier.width(cardWidth)
+                      onAddToCollection = { collectionTargetItem = item },
+                      onOpenInAnotherApp = { onOpenInAnotherApp(item) },
+                      modifier = Modifier.width(172.dp)
                     )
                   }
                 }
@@ -307,29 +308,19 @@ fun HomeScreen(
       }
     }
 
-    if (viewMenuExpanded) {
-      ModalBottomSheet(onDismissRequest = { viewMenuExpanded = false }) {
-        Column(modifier = Modifier.padding(bottom = 20.dp)) {
-          Text(
-            text = "Layout View Options",
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
-          )
-          ViewMode.entries.forEach { mode ->
-            val selected = preferences.viewMode == mode
-            ListItem(
-              headlineContent = { Text(mode.label) },
-              trailingContent = if (selected) {
-                { Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary) }
-              } else null,
-              modifier = Modifier.clickable {
-                viewMenuExpanded = false
-                viewModel.setViewMode(mode)
-              }
-            )
-          }
+    collectionTargetItem?.let { target ->
+      AddToCollectionDialog(
+        collections = collections,
+        onDismiss = { collectionTargetItem = null },
+        onSelectCollection = { id ->
+          viewModel.addToCollection(id, target)
+          collectionTargetItem = null
+        },
+        onCreateNew = { name, desc ->
+          viewModel.createCollectionAndAdd(name, desc, target)
+          collectionTargetItem = null
         }
-      }
+      )
     }
   }
 }

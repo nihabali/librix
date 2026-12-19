@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppResult
 import com.example.domain.model.ArchiveItem
+import com.example.domain.model.CollectionSummary
 import com.example.domain.model.MediaTypeFilter
 import com.example.domain.model.ViewMode
 import com.example.repository.ArchiveRepository
@@ -38,19 +39,22 @@ class HomeViewModel(
     .map { list -> list.map { it.identifier }.toSet() }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
+  val collections: StateFlow<List<CollectionSummary>> = libraryRepository.collections
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
   init {
-    loadFeed(MediaTypeFilter.ALL)
+    loadFeed(MediaTypeFilter.ALL, forceRefresh = false)
   }
 
   fun selectCategory(category: MediaTypeFilter) {
     if (_uiState.value.selectedCategory == category && _uiState.value.feedState is AppResult.Success) return
     _uiState.update { it.copy(selectedCategory = category, feedState = AppResult.Loading) }
-    loadFeed(category)
+    loadFeed(category, forceRefresh = false)
   }
 
   fun refresh() {
     _uiState.update { it.copy(isRefreshing = true) }
-    loadFeed(_uiState.value.selectedCategory)
+    loadFeed(_uiState.value.selectedCategory, forceRefresh = true)
   }
 
   fun setViewMode(mode: ViewMode) {
@@ -65,12 +69,25 @@ class HomeViewModel(
     }
   }
 
-  private fun loadFeed(category: MediaTypeFilter) {
+  fun addToCollection(collectionId: Long, item: ArchiveItem) {
     viewModelScope.launch {
-      if (_uiState.value.feedState !is AppResult.Success) {
+      libraryRepository.addItemToCollection(collectionId, item)
+    }
+  }
+
+  fun createCollectionAndAdd(name: String, description: String, item: ArchiveItem) {
+    viewModelScope.launch {
+      val id = libraryRepository.createCollection(name, description, item.thumbnailUrl)
+      libraryRepository.addItemToCollection(id, item)
+    }
+  }
+
+  private fun loadFeed(category: MediaTypeFilter, forceRefresh: Boolean) {
+    viewModelScope.launch {
+      if (_uiState.value.feedState !is AppResult.Success && !forceRefresh) {
         _uiState.update { it.copy(feedState = AppResult.Loading) }
       }
-      val result = archiveRepository.fetchHomeFeed(category)
+      val result = archiveRepository.fetchHomeFeed(category, forceRefresh = forceRefresh)
       _uiState.update { it.copy(feedState = result, isRefreshing = false) }
     }
   }

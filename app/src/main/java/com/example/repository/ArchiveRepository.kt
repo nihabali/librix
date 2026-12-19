@@ -7,7 +7,6 @@ import com.example.domain.model.ItemMetadata
 import com.example.domain.model.MediaTypeFilter
 import com.example.domain.model.SearchFieldScope
 import com.example.domain.model.SearchFilter
-import com.example.domain.model.SortOption
 import com.example.domain.model.WaybackAvailability
 import com.example.domain.model.WaybackSnapshot
 import com.example.network.ArchiveApiService
@@ -16,7 +15,10 @@ import com.example.network.SearchPageResult
 import com.example.network.WaybackCdxApiService
 import com.example.network.safeString
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 data class HomeFeedData(
@@ -31,11 +33,24 @@ data class HomeFeedData(
   val recommendedCollections: List<ArchiveItem>
 )
 
+private data class CacheEntry<T>(val data: T, val storedAtMs: Long)
+
 class ArchiveRepository(
   private val api: ArchiveApiService,
   private val waybackCdxApi: WaybackCdxApiService,
   private val authManager: ArchiveAuthManager
 ) {
+
+  private val cacheTtlMs = 5L * 60L * 1000L // 5 minutes
+  private val homeFeedCache = ConcurrentHashMap<String, CacheEntry<HomeFeedData>>()
+  private val queryCache = ConcurrentHashMap<String, CacheEntry<SearchPageResult>>()
+  private val metadataCache = ConcurrentHashMap<String, CacheEntry<ItemMetadata>>()
+
+  fun clearMemoryCache() {
+    homeFeedCache.clear()
+    queryCache.clear()
+    metadataCache.clear()
+  }
 
   fun buildLuceneQuery(filter: SearchFilter): String {
     val parts = mutableListOf<String>()
@@ -107,8 +122,16 @@ class ArchiveRepository(
     sort: String = "downloads desc",
     rows: Int = 16,
     page: Int = 1,
-    excludeRestricted: Boolean = true
+    excludeRestricted: Boolean = true,
+    bypassCache: Boolean = false
   ): AppResult<SearchPageResult> = withContext(Dispatchers.IO) {
+    val cacheKey = "$luceneQuery|$sort|$rows|$page|$excludeRestricted"
+    if (!bypassCache) {
+      val hit = queryCache[cacheKey]
+      if (hit != null && System.currentTimeMillis() - hit.storedAtMs < cacheTtlMs) {
+        return@withContext AppResult.Success(hit.data)
+      }
+    }
     runCatching {
       val sortList = if (sort.isNotBlank()) listOf(sort) else emptyList()
       val response = api.advancedSearch(
@@ -121,7 +144,9 @@ class ArchiveRepository(
         throw IOException("Internet Archive returned HTTP ${response.code()}")
       }
       val body = response.body()?.safeString().orEmpty()
-      ArchiveResponseParser.parseSearchResponse(body, excludeRestricted = excludeRestricted)
+      val parsed = ArchiveResponseParser.parseSearchResponse(body, excludeRestricted = excludeRestricted)
+      queryCache[cacheKey] = CacheEntry(parsed, System.currentTimeMillis())
+      parsed
     }.fold(
       onSuccess = { AppResult.Success(it) },
       onFailure = { AppResult.Error(friendlyError(it), it) }
@@ -149,59 +174,88 @@ class ArchiveRepository(
     }.getOrDefault(emptyList())
   }
 
-  suspend fun fetchHomeFeed(category: MediaTypeFilter): AppResult<HomeFeedData> =
-    withContext(Dispatchers.IO) {
-      val catFilter = category.apiMediaType?.let { " AND mediatype:$it" } ?: ""
-      val pubGuard = "-access-restricted-item:true"
-
-      suspend fun pull(query: String, sort: String, rows: Int = 12): List<ArchiveItem> {
-        return when (val res = fetchRawQuery(query, sort = sort, rows = rows, page = 1)) {
-          is AppResult.Success -> res.data.items
-          else -> emptyList()
-        }
+  /**
+   * Fetches all home feed sections in parallel for dramatically faster startup.
+   * Uses a 5-minute memory cache when forceRefresh is false.
+   */
+  suspend fun fetchHomeFeed(
+    category: MediaTypeFilter,
+    forceRefresh: Boolean = false
+  ): AppResult<HomeFeedData> = withContext(Dispatchers.IO) {
+    val cacheKey = category.id
+    if (!forceRefresh) {
+      val hit = homeFeedCache[cacheKey]
+      if (hit != null && System.currentTimeMillis() - hit.storedAtMs < cacheTtlMs) {
+        return@withContext AppResult.Success(hit.data)
       }
+    }
 
-      runCatching {
-        val featured = pull(
-          "($pubGuard$catFilter) AND (collection:opensource OR collection:librivoxaudio OR collection:prelinger OR collection:softwarelibrary_msdos)",
-          "downloads desc",
-          10
-        )
-        val trending = pull(
-          "$pubGuard$catFilter",
-          "week desc",
-          12
-        ).ifEmpty { pull("$pubGuard$catFilter", "downloads desc", 12) }
+    val catFilter = category.apiMediaType?.let { " AND mediatype:$it" } ?: ""
+    val pubGuard = "-access-restricted-item:true"
 
-        val recentlyAdded = pull(
-          "$pubGuard$catFilter",
-          "addeddate desc",
-          12
-        )
+    suspend fun pull(query: String, sort: String, rows: Int = 10): List<ArchiveItem> {
+      return when (val res = fetchRawQuery(query, sort = sort, rows = rows, page = 1, bypassCache = forceRefresh)) {
+        is AppResult.Success -> res.data.items
+        else -> emptyList()
+      }
+    }
 
-        val popularBooks = if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.BOOKS || category == MediaTypeFilter.TEXTS) {
-          pull("mediatype:texts AND $pubGuard AND (format:EPUB OR format:\"Text PDF\")", "downloads desc", 12)
-        } else emptyList()
+    runCatching {
+      val data = coroutineScope {
+        val featuredDef = async {
+          pull(
+            "($pubGuard$catFilter) AND (collection:opensource OR collection:librivoxaudio OR collection:prelinger OR collection:softwarelibrary_msdos)",
+            "downloads desc",
+            10
+          )
+        }
+        val trendingDef = async {
+          pull("$pubGuard$catFilter", "week desc", 10)
+            .ifEmpty { pull("$pubGuard$catFilter", "downloads desc", 10) }
+        }
+        val recentDef = async {
+          pull("$pubGuard$catFilter", "addeddate desc", 10)
+        }
+        val booksDef = async {
+          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.BOOKS || category == MediaTypeFilter.TEXTS) {
+            pull("mediatype:texts AND $pubGuard AND (format:EPUB OR format:\"Text PDF\")", "downloads desc", 10)
+          } else emptyList()
+        }
+        val audioDef = async {
+          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.AUDIO) {
+            pull("mediatype:audio AND $pubGuard", "downloads desc", 10)
+          } else emptyList()
+        }
+        val moviesDef = async {
+          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.VIDEO) {
+            pull("mediatype:movies AND $pubGuard", "downloads desc", 10)
+          } else emptyList()
+        }
+        val softwareDef = async {
+          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.SOFTWARE) {
+            pull("mediatype:software AND $pubGuard", "downloads desc", 10)
+          } else emptyList()
+        }
+        val imagesDef = async {
+          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.IMAGES) {
+            pull("mediatype:image AND $pubGuard", "downloads desc", 10)
+          } else emptyList()
+        }
+        val collectionsDef = async {
+          if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.OTHER) {
+            pull("mediatype:collection AND $pubGuard", "downloads desc", 8)
+          } else emptyList()
+        }
 
-        val popularAudio = if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.AUDIO) {
-          pull("mediatype:audio AND $pubGuard", "downloads desc", 12)
-        } else emptyList()
-
-        val popularMovies = if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.VIDEO) {
-          pull("mediatype:movies AND $pubGuard", "downloads desc", 12)
-        } else emptyList()
-
-        val software = if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.SOFTWARE) {
-          pull("mediatype:software AND $pubGuard", "downloads desc", 12)
-        } else emptyList()
-
-        val images = if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.IMAGES) {
-          pull("mediatype:image AND $pubGuard", "downloads desc", 12)
-        } else emptyList()
-
-        val collections = if (category == MediaTypeFilter.ALL || category == MediaTypeFilter.OTHER) {
-          pull("mediatype:collection AND $pubGuard", "downloads desc", 10)
-        } else emptyList()
+        val featured = featuredDef.await()
+        val trending = trendingDef.await()
+        val recentlyAdded = recentDef.await()
+        val popularBooks = booksDef.await()
+        val popularAudio = audioDef.await()
+        val popularMovies = moviesDef.await()
+        val software = softwareDef.await()
+        val images = imagesDef.await()
+        val collections = collectionsDef.await()
 
         val anySucceeded = featured.isNotEmpty() || trending.isNotEmpty() ||
           recentlyAdded.isNotEmpty() || popularBooks.isNotEmpty() ||
@@ -209,7 +263,7 @@ class ArchiveRepository(
           software.isNotEmpty() || images.isNotEmpty() || collections.isNotEmpty()
 
         if (!anySucceeded) {
-          throw IOException("Could not load items from Internet Archive. Check your connection and retry.")
+          throw IOException("Could not load items from Internet Archive. Check your connection or proxy settings and retry.")
         }
 
         HomeFeedData(
@@ -223,21 +277,32 @@ class ArchiveRepository(
           historicalImages = images,
           recommendedCollections = collections
         )
-      }.fold(
-        onSuccess = { AppResult.Success(it) },
-        onFailure = { AppResult.Error(friendlyError(it), it) }
-      )
-    }
+      }
+      homeFeedCache[cacheKey] = CacheEntry(data, System.currentTimeMillis())
+      data
+    }.fold(
+      onSuccess = { AppResult.Success(it) },
+      onFailure = { AppResult.Error(friendlyError(it), it) }
+    )
+  }
 
-  suspend fun getItemMetadata(identifier: String): AppResult<ItemMetadata> =
+  suspend fun getItemMetadata(identifier: String, bypassCache: Boolean = false): AppResult<ItemMetadata> =
     withContext(Dispatchers.IO) {
+      if (!bypassCache) {
+        val hit = metadataCache[identifier]
+        if (hit != null && System.currentTimeMillis() - hit.storedAtMs < cacheTtlMs) {
+          return@withContext AppResult.Success(hit.data)
+        }
+      }
       runCatching {
         val response = api.getItemMetadata(identifier)
         if (!response.isSuccessful) {
           throw IOException("Metadata request failed (HTTP ${response.code()})")
         }
         val body = response.body()?.safeString().orEmpty()
-        ArchiveResponseParser.parseItemMetadata(identifier, body)
+        val parsed = ArchiveResponseParser.parseItemMetadata(identifier, body)
+        metadataCache[identifier] = CacheEntry(parsed, System.currentTimeMillis())
+        parsed
       }.fold(
         onSuccess = { AppResult.Success(it) },
         onFailure = { AppResult.Error(friendlyError(it), it) }
@@ -311,8 +376,8 @@ class ArchiveRepository(
 
   private fun friendlyError(t: Throwable): String {
     return when (t) {
-      is java.net.UnknownHostException -> "No internet connection. Check your network and try again."
-      is java.net.SocketTimeoutException -> "Internet Archive timed out. Please try again."
+      is java.net.UnknownHostException -> "No internet connection. Check your network or proxy settings."
+      is java.net.SocketTimeoutException -> "Connection timed out. Try again or configure a proxy in Settings."
       else -> t.message ?: "Unexpected error communicating with Internet Archive."
     }
   }

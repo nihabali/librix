@@ -27,12 +27,20 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.ColorLens
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -64,14 +73,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.core.AppIconVariant
+import com.example.core.BackgroundPermissionsHelper
 import com.example.core.ExternalLinksConfig
 import com.example.domain.model.ColorPalettePreset
+import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReadingFontFamily
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ViewMode
@@ -95,6 +108,13 @@ fun SettingsScreen(
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
   var showCustomPaletteDialog by remember { mutableStateOf(false) }
+
+  // Editable proxy form state synced when stored preferences change
+  var proxyMode by remember(prefs.proxyMode) { mutableStateOf(prefs.proxyMode) }
+  var proxyHost by remember(prefs.proxyHost) { mutableStateOf(prefs.proxyHost) }
+  var proxyPort by remember(prefs.proxyPort) { mutableStateOf(prefs.proxyPort.toString()) }
+  var proxyUser by remember(prefs.proxyUsername) { mutableStateOf(prefs.proxyUsername) }
+  var proxyPass by remember(prefs.proxyPassword) { mutableStateOf(prefs.proxyPassword) }
 
   val folderPicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocumentTree()
@@ -161,15 +181,15 @@ fun SettingsScreen(
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             SettingSwitchRow(
               title = "Dynamic Color (Material You)",
-              subtitle = "Use wallpaper-derived system colors",
+              subtitle = "Use wallpaper-derived colors",
               checked = prefs.dynamicColor,
               onCheckedChange = { viewModel.setDynamicColor(it) }
             )
           }
 
           SettingSwitchRow(
-            title = "Pure Black Dark Mode (AMOLED)",
-            subtitle = "Use true #000000 backgrounds in dark theme",
+            title = "Pure Black Dark Mode",
+            subtitle = "True #000000 AMOLED backgrounds",
             checked = prefs.pureBlackDarkMode,
             onCheckedChange = { viewModel.setPureBlackDarkMode(it) }
           )
@@ -254,11 +274,6 @@ fun SettingsScreen(
 
           HorizontalDivider()
           Text("App Launcher Icon", style = MaterialTheme.typography.labelLarge)
-          Text(
-            "Choose your preferred Librix icon style",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-          )
           LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(AppIconVariant.entries, key = { it.id }) { variant ->
               val isSelected = prefs.appIconVariantId == variant.id
@@ -269,7 +284,7 @@ fun SettingsScreen(
                   containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
                 ),
                 modifier = Modifier
-                  .width(126.dp)
+                  .width(122.dp)
                   .testTag("icon_variant_${variant.id}")
               ) {
                 Column(
@@ -279,19 +294,12 @@ fun SettingsScreen(
                   Image(
                     painter = painterResource(variant.drawableRes),
                     contentDescription = variant.displayName,
-                    modifier = Modifier.size(50.dp)
+                    modifier = Modifier.size(48.dp)
                   )
                   Spacer(Modifier.height(6.dp))
                   Text(
                     text = variant.displayName,
                     style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                  )
-                  Text(
-                    text = variant.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                   )
@@ -302,12 +310,12 @@ fun SettingsScreen(
         }
       }
 
-      // B. Performance
+      // B. Performance (compact, crisp)
       item {
         SettingsSectionCard(title = "Performance") {
           SettingSwitchRow(
             title = "Force High Refresh Rate",
-            subtitle = "Off by default to save battery. Turn on to request your screen's highest Hz (90/120/144Hz).",
+            subtitle = "Use device's highest screen refresh rate",
             checked = prefs.forceHighRefreshRate,
             onCheckedChange = { viewModel.setForceHighRefreshRate(it) },
             switchTestTag = "force_high_refresh_switch"
@@ -315,14 +323,78 @@ fun SettingsScreen(
         }
       }
 
-      // C. Layout Customization
+      // C. Network & Proxy (HTTP/HTTPS & SOCKS5)
       item {
-        SettingsSectionCard(title = "Layout Customization") {
-          Text("Default View Mode", style = MaterialTheme.typography.labelLarge)
+        SettingsSectionCard(title = "Network & Proxy") {
+          Text(
+            "Use a proxy if your ISP restricts or slows down Internet Archive.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(ViewMode.entries) { mode ->
+            items(ProxyMode.entries) { mode ->
               FilterChip(
-                selected = prefs.viewMode == mode,
+                selected = proxyMode == mode,
+                onClick = { proxyMode = mode },
+                label = { Text(mode.label, maxLines = 1, softWrap = false) }
+              )
+            }
+          }
+          if (proxyMode != ProxyMode.NONE) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              OutlinedTextField(
+                value = proxyHost,
+                onValueChange = { proxyHost = it },
+                label = { Text("Host / IP") },
+                singleLine = true,
+                modifier = Modifier.weight(1.7f)
+              )
+              OutlinedTextField(
+                value = proxyPort,
+                onValueChange = { proxyPort = it.filter(Char::isDigit).take(5) },
+                label = { Text("Port") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.weight(1f)
+              )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              OutlinedTextField(
+                value = proxyUser,
+                onValueChange = { proxyUser = it },
+                label = { Text("User (Optional)") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+              )
+              OutlinedTextField(
+                value = proxyPass,
+                onValueChange = { proxyPass = it },
+                label = { Text("Pass (Optional)") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.weight(1f)
+              )
+            }
+          }
+          Button(
+            onClick = { viewModel.saveProxySettings(proxyMode, proxyHost, proxyPort, proxyUser, proxyPass) },
+            enabled = proxyMode == ProxyMode.NONE || proxyHost.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().testTag("save_proxy_btn")
+          ) {
+            Text(if (proxyMode == ProxyMode.NONE) "Disable Proxy" else "Save Proxy Settings")
+          }
+        }
+      }
+
+      // D. Layout Customization (Simplified Grid / List only)
+      item {
+        SettingsSectionCard(title = "Layout") {
+          Text("Default View Mode", style = MaterialTheme.typography.labelLarge)
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ViewMode.displayEntries.forEach { mode ->
+              val selected = if (mode == ViewMode.GRID) prefs.viewMode.isGrid else !prefs.viewMode.isGrid
+              FilterChip(
+                selected = selected,
                 onClick = { viewModel.setViewMode(mode) },
                 label = { Text(mode.label, maxLines = 1, softWrap = false) }
               )
@@ -332,13 +404,13 @@ fun SettingsScreen(
           Slider(
             value = prefs.cardCornerRadiusDp.toFloat(),
             onValueChange = { viewModel.setCardCornerRadius(it.toInt()) },
-            valueRange = 4f..26f
+            valueRange = 4f..24f
           )
           Text("Item Spacing: ${prefs.itemSpacingDp} dp", style = MaterialTheme.typography.labelLarge)
           Slider(
             value = prefs.itemSpacingDp.toFloat(),
             onValueChange = { viewModel.setItemSpacing(it.toInt()) },
-            valueRange = 6f..22f
+            valueRange = 6f..20f
           )
           Text("Grid Columns: ${prefs.gridColumns}", style = MaterialTheme.typography.labelLarge)
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -363,7 +435,147 @@ fun SettingsScreen(
         }
       }
 
-      // D. Typography
+      // E. Advanced Downloads & Background Reliability
+      item {
+        SettingsSectionCard(title = "Downloads") {
+          SettingSwitchRow(
+            title = "Save to Public Downloads",
+            subtitle = "Export files to Downloads/Librix/<Category>",
+            checked = prefs.saveToPublicDownloads,
+            onCheckedChange = { viewModel.setSaveToPublicDownloads(it) }
+          )
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Custom Download Folder", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text(
+                prefs.downloadTreeUri ?: if (prefs.saveToPublicDownloads) "Downloads/Librix/ (Default)" else "App Storage",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+              )
+            }
+            Spacer(Modifier.width(8.dp))
+            OutlinedButton(onClick = { folderPicker.launch(null) }) {
+              Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Choose", maxLines = 1, softWrap = false)
+            }
+          }
+          if (prefs.downloadTreeUri != null) {
+            TextButton(onClick = { viewModel.setDownloadTreeUri(null) }) {
+              Text("Use Default Folder", maxLines = 1, softWrap = false)
+            }
+          }
+
+          HorizontalDivider()
+          Text("Concurrent Downloads: ${prefs.maxConcurrentDownloads}", style = MaterialTheme.typography.labelLarge)
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf(1, 2, 3, 4, 5)) { c ->
+              FilterChip(
+                selected = prefs.maxConcurrentDownloads == c,
+                onClick = { viewModel.setMaxConcurrentDownloads(c) },
+                label = { Text("$c", maxLines = 1, softWrap = false) }
+              )
+            }
+          }
+
+          Text("Threads per Download: ${prefs.downloadThreads}", style = MaterialTheme.typography.labelLarge)
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf(1, 2, 3, 4)) { t ->
+              FilterChip(
+                selected = prefs.downloadThreads == t,
+                onClick = { viewModel.setDownloadThreads(t) },
+                label = { Text("${t}x", maxLines = 1, softWrap = false) }
+              )
+            }
+          }
+
+          SettingSwitchRow(
+            title = "Auto Retry Failed Downloads",
+            checked = prefs.autoRetryDownloads,
+            onCheckedChange = { viewModel.setAutoRetryDownloads(it) }
+          )
+          if (prefs.autoRetryDownloads) {
+            Text("Max Retries: ${prefs.downloadMaxRetries}  •  Delay: ${prefs.downloadRetryDelaySec}s", style = MaterialTheme.typography.labelMedium)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              items(listOf(1, 2, 3, 5)) { r ->
+                FilterChip(
+                  selected = prefs.downloadMaxRetries == r,
+                  onClick = { viewModel.setDownloadMaxRetries(r) },
+                  label = { Text("$r tries", maxLines = 1, softWrap = false) }
+                )
+              }
+            }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              items(listOf(5, 10, 30, 60)) { sec ->
+                FilterChip(
+                  selected = prefs.downloadRetryDelaySec == sec,
+                  onClick = { viewModel.setDownloadRetryDelaySec(sec) },
+                  label = { Text("${sec}s delay", maxLines = 1, softWrap = false) }
+                )
+              }
+            }
+          }
+
+          SettingSwitchRow(
+            title = "Wi-Fi Only Downloads",
+            checked = prefs.wifiOnlyDownloads,
+            onCheckedChange = { viewModel.setWifiOnlyDownloads(it) }
+          )
+          SettingSwitchRow(
+            title = "Download Notifications",
+            subtitle = "Progress bar with Pause, Resume & Cancel",
+            checked = prefs.downloadNotifications,
+            onCheckedChange = { enabled ->
+              if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                  context,
+                  Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                  notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                  viewModel.setDownloadNotifications(true)
+                }
+              } else {
+                viewModel.setDownloadNotifications(enabled)
+              }
+            }
+          )
+
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+              onClick = { BackgroundPermissionsHelper.openBatteryOptimizationRequest(context) },
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              Icon(Icons.Default.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Background", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+              onClick = { BackgroundPermissionsHelper.openAutoStartSettings(context) },
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              Icon(Icons.Default.RocketLaunch, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Auto-Start", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
+
+          OutlinedButton(onClick = onOpenDownloads, modifier = Modifier.fillMaxWidth()) {
+            Text("Open Download Manager", maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
+      }
+
+      // F. Typography & Reading
       item {
         SettingsSectionCard(title = "Typography & Reading") {
           Text("Interface Text Scale: ${String.format("%.2f", prefs.uiTextScale)}x", style = MaterialTheme.typography.labelLarge)
@@ -397,7 +609,7 @@ fun SettingsScreen(
         }
       }
 
-      // E. Playback
+      // G. Playback
       item {
         SettingsSectionCard(title = "Playback") {
           Text("Default Playback Speed: ${String.format("%.2f", prefs.defaultPlaybackSpeed)}x", style = MaterialTheme.typography.labelLarge)
@@ -425,83 +637,7 @@ fun SettingsScreen(
         }
       }
 
-      // F. Downloads
-      item {
-        SettingsSectionCard(title = "Downloads") {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-          ) {
-            Column(modifier = Modifier.weight(1f)) {
-              Text("Download Location", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-              Text(
-                prefs.downloadTreeUri ?: "App Private Storage (Default)",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-              )
-            }
-            Spacer(Modifier.width(8.dp))
-            OutlinedButton(onClick = { folderPicker.launch(null) }) {
-              Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Choose", maxLines = 1, softWrap = false)
-            }
-          }
-          if (prefs.downloadTreeUri != null) {
-            TextButton(onClick = { viewModel.setDownloadTreeUri(null) }) {
-              Text("Reset to App Storage", maxLines = 1, softWrap = false)
-            }
-          }
-          Text("Concurrent Downloads: ${prefs.maxConcurrentDownloads}", style = MaterialTheme.typography.labelLarge)
-          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(listOf(1, 2, 3)) { c ->
-              FilterChip(
-                selected = prefs.maxConcurrentDownloads == c,
-                onClick = { viewModel.setMaxConcurrentDownloads(c) },
-                label = { Text("$c", maxLines = 1, softWrap = false) }
-              )
-            }
-          }
-          SettingSwitchRow(
-            title = "Wi-Fi Only Downloads",
-            checked = prefs.wifiOnlyDownloads,
-            onCheckedChange = { viewModel.setWifiOnlyDownloads(it) }
-          )
-          SettingSwitchRow(
-            title = "Download Notifications",
-            subtitle = "Show live progress with Pause, Resume, and Cancel",
-            checked = prefs.downloadNotifications,
-            onCheckedChange = { enabled ->
-              if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val granted = ContextCompat.checkSelfPermission(
-                  context,
-                  Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED
-                if (!granted) {
-                  notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                  viewModel.setDownloadNotifications(true)
-                }
-              } else {
-                viewModel.setDownloadNotifications(enabled)
-              }
-            }
-          )
-          SettingSwitchRow(
-            title = "Auto Retry on Transient Error",
-            checked = prefs.autoRetryDownloads,
-            onCheckedChange = { viewModel.setAutoRetryDownloads(it) }
-          )
-          OutlinedButton(onClick = onOpenDownloads, modifier = Modifier.fillMaxWidth()) {
-            Text("Open Download Manager", maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-        }
-      }
-
-      // G. Privacy & Storage
+      // H. Privacy & Storage
       item {
         SettingsSectionCard(title = "Privacy & Storage") {
           Text(
@@ -533,39 +669,69 @@ fun SettingsScreen(
         }
       }
 
-      // H. About & External Links
+      // I. About Librix (Developer GitHub, Source, Sponsor, Buy Me a Coffee)
       item {
         SettingsSectionCard(title = "About Librix") {
           Text("Librix v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
           Text(
-            "Privacy-first native Android Internet Archive client. Zero ads, zero tracking, local-first digital library.",
+            "Developed by ${ExternalLinksConfig.DEVELOPER_NAME}. Open-source, privacy-first Internet Archive client with zero ads and zero tracking.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(
-              onClick = { onOpenExternalUrl(ExternalLinksConfig.INTERNET_ARCHIVE_ABOUT) },
+              onClick = { onOpenExternalUrl(ExternalLinksConfig.GITHUB_PROFILE_URL) },
               contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("GitHub Profile", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+              onClick = { onOpenExternalUrl(ExternalLinksConfig.GITHUB_SOURCE_URL) },
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Source Code", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+              onClick = { onOpenExternalUrl(ExternalLinksConfig.SPONSOR_URL) },
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Sponsor", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+              onClick = { onOpenExternalUrl(ExternalLinksConfig.BUY_ME_A_COFFEE_URL) },
+              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+              modifier = Modifier.weight(1f)
+            ) {
+              Icon(Icons.Default.Coffee, contentDescription = null, modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(4.dp))
+              Text("Buy Coffee", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
+          HorizontalDivider()
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(
+              onClick = { onOpenExternalUrl(ExternalLinksConfig.INTERNET_ARCHIVE_ABOUT) },
               modifier = Modifier.weight(1f)
             ) {
               Text("About Archive", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            OutlinedButton(
+            TextButton(
               onClick = { onOpenExternalUrl(ExternalLinksConfig.INTERNET_ARCHIVE_TERMS) },
-              contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
               modifier = Modifier.weight(1f)
             ) {
               Text("Archive Terms", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-          }
-          ExternalLinksConfig.GITHUB_SOURCE_URL?.let { url ->
-            TextButton(onClick = { onOpenExternalUrl(url) }) { Text("GitHub Source Code") }
-          }
-          ExternalLinksConfig.PRIVACY_POLICY_URL?.let { url ->
-            TextButton(onClick = { onOpenExternalUrl(url) }) { Text("Privacy Policy") }
-          }
-          ExternalLinksConfig.SUPPORT_DONATION_URL?.let { url ->
-            TextButton(onClick = { onOpenExternalUrl(url) }) { Text("Support Developer") }
           }
         }
       }
@@ -631,7 +797,7 @@ private fun SettingSwitchRow(
           subtitle,
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 2,
+          maxLines = 1,
           overflow = TextOverflow.Ellipsis
         )
       }

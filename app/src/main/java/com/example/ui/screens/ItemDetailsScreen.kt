@@ -830,7 +830,7 @@ private fun FileRowCard(
 }
 
 @Composable
-private fun AddToCollectionDialog(
+internal fun AddToCollectionDialog(
   collections: List<com.example.domain.model.CollectionSummary>,
   onDismiss: () -> Unit,
   onSelectCollection: (Long) -> Unit,

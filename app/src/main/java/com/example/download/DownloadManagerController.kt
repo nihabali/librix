@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
+import androidx.work.BackoffPolicy
 import androidx.work.Configuration
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
@@ -20,6 +21,7 @@ import com.example.domain.model.DownloadState
 import com.example.settings.SettingsDataStore
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,7 +44,6 @@ class DownloadManagerController(
   }
 
   init {
-    // Re-mark any interrupted downloading tasks as paused on fresh app launch
     scope.launch {
       runCatching {
         val incomplete = downloadDao.getIncompleteTasks()
@@ -175,7 +176,34 @@ class DownloadManagerController(
         setDataAndType(uri, mime)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
       }
-      context.startActivity(Intent.createChooser(intent, "Open ${task.fileName}").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      context.startActivity(
+        Intent.createChooser(intent, "Open with…").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      )
+    }
+  }
+
+  fun shareDownloadFile(task: DownloadTaskEntity): Result<Unit> {
+    val file = File(task.localFilePath)
+    if (!file.exists()) {
+      return Result.failure(IllegalStateException("Downloaded file is missing from local storage."))
+    }
+    return runCatching {
+      val uri: Uri = FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        file
+      )
+      val ext = file.extension.lowercase()
+      val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+      val intent = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, task.fileName.substringAfterLast('/'))
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      context.startActivity(
+        Intent.createChooser(intent, "Share file").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      )
     }
   }
 
@@ -186,8 +214,10 @@ class DownloadManagerController(
       .setRequiredNetworkType(netType)
       .build()
 
+    val retryDelaySec = prefs.downloadRetryDelaySec.coerceIn(10, 300).toLong()
     val request = OneTimeWorkRequestBuilder<DownloadWorker>()
       .setConstraints(constraints)
+      .setBackoffCriteria(BackoffPolicy.LINEAR, retryDelaySec, TimeUnit.SECONDS)
       .setInputData(workDataOf(DownloadWorker.KEY_TASK_ID to task.id))
       .addTag("librix_download")
       .build()

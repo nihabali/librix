@@ -98,6 +98,57 @@ data class UserAccount(
   val itemCount: Int = 0
 )
 
+enum class ProxyMode(val id: String, val label: String) {
+  NONE("none", "Off"),
+  HTTP("http", "HTTP / HTTPS"),
+  SOCKS5("socks5", "SOCKS5");
+
+  companion object {
+    fun fromId(id: String): ProxyMode = entries.firstOrNull { it.id == id } ?: NONE
+  }
+}
+
+enum class DownloadCategory(val id: String, val label: String, val folderName: String) {
+  ALL("all", "All", ""),
+  IMAGES("images", "Images", "Images"),
+  VIDEOS("videos", "Videos", "Videos"),
+  AUDIO("audio", "Audio", "Audio"),
+  DOCUMENTS("documents", "Books & Docs", "Documents"),
+  ARCHIVES("archives", "Archives / ZIP", "Archives"),
+  APKS("apks", "APKs", "Apps"),
+  OTHER("other", "Other", "Other");
+
+  companion object {
+    fun classify(fileName: String, format: String = ""): DownloadCategory {
+      val lower = fileName.lowercase()
+      val fmt = format.lowercase()
+      return when {
+        lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
+          lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".bmp") ||
+          lower.endsWith(".svg") || lower.endsWith(".tiff") || fmt.contains("jpeg") ||
+          fmt.contains("png") -> IMAGES
+        lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") ||
+          lower.endsWith(".avi") || lower.endsWith(".mov") || lower.endsWith(".ogv") ||
+          lower.endsWith(".m4v") || lower.endsWith(".flv") || fmt.contains("mpeg4") ||
+          fmt.contains("h.264") -> VIDEOS
+        lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".flac") ||
+          lower.endsWith(".m4a") || lower.endsWith(".wav") || lower.endsWith(".opus") ||
+          lower.endsWith(".aac") || lower.endsWith(".wma") || fmt.contains("mp3") ||
+          fmt.contains("flac") -> AUDIO
+        lower.endsWith(".pdf") || lower.endsWith(".epub") || lower.endsWith(".mobi") ||
+          lower.endsWith(".djvu") || lower.endsWith(".txt") || lower.endsWith(".cbz") ||
+          lower.endsWith(".cbr") || lower.endsWith(".doc") || lower.endsWith(".docx") ||
+          fmt.contains("pdf") || fmt.contains("epub") -> DOCUMENTS
+        lower.endsWith(".zip") || lower.endsWith(".rar") || lower.endsWith(".7z") ||
+          lower.endsWith(".tar") || lower.endsWith(".gz") || lower.endsWith(".bz2") ||
+          lower.endsWith(".xz") || lower.endsWith(".iso") || fmt.contains("zip") -> ARCHIVES
+        lower.endsWith(".apk") || lower.endsWith(".xapk") || lower.endsWith(".apks") -> APKS
+        else -> OTHER
+      }
+    }
+  }
+}
+
 data class AppPreferences(
   val themeMode: ThemeMode = ThemeMode.SYSTEM,
   val dynamicColor: Boolean = false,
@@ -107,7 +158,7 @@ data class AppPreferences(
   val accentOverrideHex: Long? = null,
   val customSecondaryHex: Long? = null,
   val forceHighRefreshRate: Boolean = false,
-  val viewMode: ViewMode = ViewMode.STANDARD_CARD,
+  val viewMode: ViewMode = ViewMode.GRID,
   val cardCornerRadiusDp: Int = 16,
   val cardDensityCompact: Boolean = false,
   val itemSpacingDp: Int = 12,
@@ -123,10 +174,20 @@ data class AppPreferences(
   val autoResumeMedia: Boolean = true,
   val defaultSleepTimerMinutes: Int = 30,
   val downloadTreeUri: String? = null,
+  val saveToPublicDownloads: Boolean = true,
   val maxConcurrentDownloads: Int = 2,
+  val downloadThreads: Int = 2,
   val wifiOnlyDownloads: Boolean = false,
   val downloadNotifications: Boolean = true,
   val autoRetryDownloads: Boolean = true,
+  val downloadMaxRetries: Int = 3,
+  val downloadRetryDelaySec: Int = 5,
+  val proxyMode: ProxyMode = ProxyMode.NONE,
+  val proxyHost: String = "",
+  val proxyPort: Int = 8080,
+  val proxyUsername: String = "",
+  val proxyPassword: String = "",
+  val autoStartPromptShown: Boolean = false,
   val manualSyncEnabled: Boolean = false,
   val lastSyncTimestamp: Long = 0L,
   val appIconVariantId: String = "indigo"

@@ -200,6 +200,13 @@ fun LibraryScreen(
         }
 
         1 -> {
+          var selectedDlCategory by remember { mutableStateOf(com.example.domain.model.DownloadCategory.ALL) }
+          val filteredDl = remember(completedDownloads, selectedDlCategory) {
+            if (selectedDlCategory == com.example.domain.model.DownloadCategory.ALL) completedDownloads
+            else completedDownloads.filter {
+              com.example.domain.model.DownloadCategory.classify(it.fileName, it.format) == selectedDlCategory
+            }
+          }
           LazyColumn(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -217,27 +224,46 @@ fun LibraryScreen(
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically
                 ) {
-                  Column {
-                    Text("Download Queue & Manager", style = MaterialTheme.typography.titleMedium)
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text("Download Queue & Manager", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                       "${activeDownloads.size} active • ${completedDownloads.size} offline files",
-                      style = MaterialTheme.typography.bodySmall
+                      style = MaterialTheme.typography.bodySmall,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
                     )
                   }
                   Icon(Icons.Default.Download, contentDescription = null)
                 }
               }
             }
-            if (completedDownloads.isEmpty()) {
+            if (completedDownloads.isNotEmpty()) {
+              item {
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  items(com.example.domain.model.DownloadCategory.entries) { cat ->
+                    val count = if (cat == com.example.domain.model.DownloadCategory.ALL) completedDownloads.size
+                    else completedDownloads.count { com.example.domain.model.DownloadCategory.classify(it.fileName, it.format) == cat }
+                    if (cat == com.example.domain.model.DownloadCategory.ALL || count > 0) {
+                      androidx.compose.material3.FilterChip(
+                        selected = selectedDlCategory == cat,
+                        onClick = { selectedDlCategory = cat },
+                        label = { Text("${cat.label} ($count)", maxLines = 1, softWrap = false) }
+                      )
+                    }
+                  }
+                }
+              }
+            }
+            if (filteredDl.isEmpty()) {
               item {
                 EmptyStateView(
                   icon = Icons.Default.Download,
                   title = "No offline files yet",
-                  subtitle = "Downloaded books, audio, video, and software are stored locally for offline access."
+                  subtitle = "Downloaded books, images, videos, audio, ZIP archives, and APKs appear organized here."
                 )
               }
             } else {
-              items(completedDownloads, key = { it.id }) { task ->
+              items(filteredDl, key = { it.id }) { task ->
                 DownloadTaskCard(
                   task = task,
                   onPause = {},
@@ -245,7 +271,9 @@ fun LibraryScreen(
                   onRetry = {},
                   onCancel = {},
                   onDelete = { viewModel.deleteDownload(task.id) },
-                  onOpen = { onOpenDownloadedTask(task) }
+                  onOpen = { onOpenDownloadedTask(task) },
+                  onOpenExternal = { viewModel.openDownloadExternally(task) },
+                  onShareFile = { viewModel.shareDownloadFile(task) }
                 )
               }
             }

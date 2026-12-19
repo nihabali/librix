@@ -3,11 +3,14 @@ package com.example.ui.components
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +28,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -62,16 +67,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.offset
+import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import com.example.core.FormatUtils
 import com.example.domain.model.AppPreferences
@@ -115,6 +125,8 @@ fun ArchiveItemCard(
   onToggleFavorite: () -> Unit,
   onShare: () -> Unit,
   onOpenOnWeb: () -> Unit,
+  onAddToCollection: (() -> Unit)? = null,
+  onOpenInAnotherApp: (() -> Unit)? = null,
   modifier: Modifier = Modifier
 ) {
   val corner = preferences.cardCornerRadiusDp.dp
@@ -189,7 +201,7 @@ fun ArchiveItemCard(
       }
 
       ViewMode.STANDARD_CARD, ViewMode.GRID -> {
-        val ratio = if (viewMode == ViewMode.GRID) 0.85f else if (preferences.largeThumbnails) 1.25f else 1.45f
+        val ratio = if (preferences.largeThumbnails) 1.0f else 1.2f
         Column(modifier = Modifier.fillMaxWidth()) {
           Box(
             modifier = Modifier
@@ -224,22 +236,24 @@ fun ArchiveItemCard(
                 Text(
                   text = mediaTypeDisplayLabel(item.mediaType),
                   style = MaterialTheme.typography.labelSmall,
-                  maxLines = 1
+                  maxLines = 1,
+                  softWrap = false
                 )
               }
             }
           }
 
-          Column(modifier = Modifier.padding(if (compact) 8.dp else 12.dp)) {
+          Column(modifier = Modifier.padding(if (compact) 8.dp else 10.dp)) {
             Text(
               text = item.title,
               style = MaterialTheme.typography.titleSmall,
+              minLines = 2,
               maxLines = 2,
               overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(2.dp))
             Text(
-              text = item.creator,
+              text = item.creator.ifBlank { "Internet Archive" },
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1,
@@ -286,7 +300,9 @@ fun ArchiveItemCard(
       onDismiss = { menuExpanded = false },
       onToggleFavorite = onToggleFavorite,
       onShare = onShare,
-      onOpenOnWeb = onOpenOnWeb
+      onOpenOnWeb = onOpenOnWeb,
+      onAddToCollection = onAddToCollection,
+      onOpenInAnotherApp = onOpenInAnotherApp
     )
   }
 }
@@ -334,7 +350,9 @@ private fun ItemOptionsSheet(
   onDismiss: () -> Unit,
   onToggleFavorite: () -> Unit,
   onShare: () -> Unit,
-  onOpenOnWeb: () -> Unit
+  onOpenOnWeb: () -> Unit,
+  onAddToCollection: (() -> Unit)? = null,
+  onOpenInAnotherApp: (() -> Unit)? = null
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
     Column(modifier = Modifier.padding(bottom = 20.dp)) {
@@ -358,6 +376,26 @@ private fun ItemOptionsSheet(
           onToggleFavorite()
         }
       )
+      if (onAddToCollection != null) {
+        ListItem(
+          headlineContent = { Text("Add to Collection") },
+          leadingContent = { Icon(Icons.Default.BookmarkAdd, contentDescription = null) },
+          modifier = Modifier.clickable {
+            onDismiss()
+            onAddToCollection()
+          }
+        )
+      }
+      if (onOpenInAnotherApp != null) {
+        ListItem(
+          headlineContent = { Text("Open in Another App") },
+          leadingContent = { Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null) },
+          modifier = Modifier.clickable {
+            onDismiss()
+            onOpenInAnotherApp()
+          }
+        )
+      }
       ListItem(
         headlineContent = { Text("Share Item Link") },
         leadingContent = { Icon(Icons.Default.Share, contentDescription = null) },
@@ -907,6 +945,7 @@ fun MiniAudioPlayerBar(
   onOpenFullPlayer: () -> Unit,
   onTogglePlayPause: () -> Unit,
   onSkipNext: () -> Unit,
+  onDismiss: () -> Unit = {},
   modifier: Modifier = Modifier
 ) {
   if (!playbackState.hasActiveMedia) return
@@ -914,12 +953,42 @@ fun MiniAudioPlayerBar(
     (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
   } else 0f
 
+  var rawDragY by remember(playbackState.identifier, playbackState.fileName) { mutableStateOf(0f) }
+  val animatedOffsetY by animateFloatAsState(
+    targetValue = rawDragY,
+    animationSpec = spring(),
+    label = "mini_player_drag"
+  )
+  val dragAlpha = (1f - (animatedOffsetY / 160f)).coerceIn(0.25f, 1f)
+
   Surface(
     tonalElevation = 6.dp,
     shadowElevation = 4.dp,
     color = MaterialTheme.colorScheme.surfaceContainerHigh,
     modifier = modifier
       .fillMaxWidth()
+      .offset { IntOffset(0, animatedOffsetY.roundToInt()) }
+      .alpha(dragAlpha)
+      .pointerInput(playbackState.isPlaying) {
+        detectVerticalDragGestures(
+          onDragEnd = {
+            if (rawDragY > 65f) {
+              rawDragY = 0f
+              onDismiss()
+            } else {
+              rawDragY = 0f
+            }
+          },
+          onDragCancel = { rawDragY = 0f },
+          onVerticalDrag = { change, dragAmount ->
+            val next = (rawDragY + dragAmount).coerceAtLeast(0f)
+            if (next > 0f) {
+              change.consume()
+              rawDragY = next
+            }
+          }
+        )
+      }
       .clickable(onClick = onOpenFullPlayer)
       .testTag("mini_audio_player")
   ) {
@@ -953,7 +1022,8 @@ fun MiniAudioPlayerBar(
             overflow = TextOverflow.Ellipsis
           )
           Text(
-            text = "${playbackState.creator} • ${FormatUtils.formatDurationMs(playbackState.positionMs)}",
+            text = if (!playbackState.isPlaying) "Paused • Swipe down to close"
+              else "${playbackState.creator} • ${FormatUtils.formatDurationMs(playbackState.positionMs)}",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,

@@ -13,7 +13,7 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.librix.kxmpzq"
+    applicationId = "com.librix.archive"
     minSdk = 24
     targetSdk = 37
     val ciVersionCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull()

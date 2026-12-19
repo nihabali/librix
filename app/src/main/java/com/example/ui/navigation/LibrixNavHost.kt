@@ -248,7 +248,8 @@ fun LibrixAppRoot(
               playbackState = playbackState,
               onOpenFullPlayer = { navController.navigate(LibrixRoutes.AUDIO_PLAYER) },
               onTogglePlayPause = { container.mediaController.togglePlayPause() },
-              onSkipNext = { container.mediaController.skipNext() }
+              onSkipNext = { container.mediaController.skipNext() },
+              onDismiss = { container.mediaController.stopAndClear() }
             )
           }
           if (!useNavigationRail && showChrome) {
@@ -299,7 +300,17 @@ fun LibrixAppRoot(
                 navigateTab(BottomNavTab.EXPLORE)
               },
               onShareItem = { item -> shareItem(item.title, FormatUtils.detailsUrlFor(item.identifier)) },
-              onOpenOnWeb = { item -> openExternalUrl(FormatUtils.detailsUrlFor(item.identifier)) }
+              onOpenOnWeb = { item -> openExternalUrl(FormatUtils.detailsUrlFor(item.identifier)) },
+              onOpenInAnotherApp = { item ->
+                val url = FormatUtils.detailsUrlFor(item.identifier)
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                runCatching {
+                  context.startActivity(
+                    android.content.Intent.createChooser(intent, "Open with…")
+                      .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                  )
+                }
+              }
             )
           }
 
