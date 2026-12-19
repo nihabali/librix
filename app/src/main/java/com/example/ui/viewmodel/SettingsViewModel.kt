@@ -80,9 +80,18 @@ class SettingsViewModel(
 
   fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settingsDataStore.setThemeMode(mode) }
   fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setDynamicColor(enabled) }
+  fun setPureBlackDarkMode(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setPureBlackDarkMode(enabled) }
   fun setMonochromeMode(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setMonochromeMode(enabled) }
   fun setColorPalette(preset: ColorPalettePreset) = viewModelScope.launch { settingsDataStore.setColorPalette(preset) }
   fun setAccentOverride(hex: Long?) = viewModelScope.launch { settingsDataStore.setAccentOverride(hex) }
+  fun setCustomPalette(primaryHex: Long, secondaryHex: Long?) = viewModelScope.launch {
+    settingsDataStore.setCustomPalette(primaryHex, secondaryHex)
+    _feedback.value = "Custom color palette applied."
+  }
+  fun setForceHighRefreshRate(enabled: Boolean) = viewModelScope.launch {
+    settingsDataStore.setForceHighRefreshRate(enabled)
+    _feedback.value = if (enabled) "High refresh rate enabled." else "Using default adaptive refresh rate."
+  }
   fun setViewMode(mode: ViewMode) = viewModelScope.launch { settingsDataStore.setViewMode(mode) }
   fun setCardCornerRadius(dp: Int) = viewModelScope.launch { settingsDataStore.setCardCornerRadius(dp) }
   fun setCardDensityCompact(compact: Boolean) = viewModelScope.launch { settingsDataStore.setCardDensityCompact(compact) }

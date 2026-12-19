@@ -52,9 +52,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.R
+import com.example.core.AppIconVariant
 import com.example.core.AppResult
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.ArchiveItem
@@ -93,13 +94,14 @@ fun HomeScreen(
           containerColor = MaterialTheme.colorScheme.background
         ),
         title = {
+          val iconVariant = remember(preferences.appIconVariantId) {
+            AppIconVariant.fromId(preferences.appIconVariantId)
+          }
           Row(verticalAlignment = Alignment.CenterVertically) {
             Image(
-              painter = painterResource(R.drawable.ic_librix_logo),
+              painter = painterResource(iconVariant.drawableRes),
               contentDescription = "Librix Logo",
-              modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(8.dp))
+              modifier = Modifier.size(34.dp)
             )
             Spacer(Modifier.width(10.dp))
             Text(
@@ -206,7 +208,15 @@ fun HomeScreen(
 
       when (val feed = uiState.feedState) {
         is AppResult.Loading -> {
-          item { LoadingStateView("Loading Internet Archive catalog…") }
+          item {
+            LoadingStateView(
+              message = "Loading Internet Archive catalog…",
+              viewMode = preferences.viewMode,
+              gridColumns = preferences.gridColumns,
+              cardCornerRadiusDp = preferences.cardCornerRadiusDp,
+              itemSpacingDp = preferences.itemSpacingDp
+            )
+          }
         }
         is AppResult.Error -> {
           item {
@@ -242,10 +252,13 @@ fun HomeScreen(
               ) {
                 Text(
                   text = section.title,
-                  style = MaterialTheme.typography.titleLarge
+                  style = MaterialTheme.typography.titleLarge,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = { onOpenViewAll(section.title, section.query) }) {
-                  Text("View All")
+                  Text("View All", maxLines = 1, softWrap = false)
                 }
               }
             }

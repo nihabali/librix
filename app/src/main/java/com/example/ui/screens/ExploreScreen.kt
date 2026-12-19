@@ -131,6 +131,10 @@ fun ExploreScreen(
       when {
         uiState.isLoading -> LoadingStateView(
           message = "Loading ${activeCat.title}…",
+          viewMode = preferences.viewMode,
+          gridColumns = preferences.gridColumns,
+          cardCornerRadiusDp = preferences.cardCornerRadiusDp,
+          itemSpacingDp = preferences.itemSpacingDp,
           modifier = Modifier.padding(innerPadding)
         )
         uiState.errorMessage != null && uiState.items.isEmpty() -> ErrorStateView(

@@ -4,18 +4,27 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.authentication.ArchiveAuthManager
 import com.example.core.AppResult
+import com.example.database.FavoriteEntity
+import com.example.database.ListeningProgressEntity
+import com.example.database.ReadingProgressEntity
+import com.example.database.SearchHistoryEntity
+import com.example.database.ViewedHistoryEntity
 import com.example.domain.model.ArchiveItem
+import com.example.domain.model.CollectionSummary
 import com.example.domain.model.UserAccount
 import com.example.repository.ArchiveRepository
 import com.example.repository.LibraryRepository
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class AccountUiState(
   val isSigningIn: Boolean = false,
+  val isSyncing: Boolean = false,
   val errorMessage: String? = null,
   val statusMessage: String? = null,
   val iaFavorites: AppResult<List<ArchiveItem>>? = null,
@@ -29,6 +38,24 @@ class AccountViewModel(
 ) : ViewModel() {
 
   val account: StateFlow<UserAccount> = authManager.account
+
+  val localFavorites: StateFlow<List<FavoriteEntity>> = libraryRepository.favorites
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val collections: StateFlow<List<CollectionSummary>> = libraryRepository.collections
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val searchHistory: StateFlow<List<SearchHistoryEntity>> = libraryRepository.searchHistory
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val recentlyViewed: StateFlow<List<ViewedHistoryEntity>> = libraryRepository.recentlyViewed
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val readingProgress: StateFlow<List<ReadingProgressEntity>> = libraryRepository.readingProgress
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val listeningProgress: StateFlow<List<ListeningProgressEntity>> = libraryRepository.listeningProgress
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
   private val _uiState = MutableStateFlow(AccountUiState())
   val uiState: StateFlow<AccountUiState> = _uiState.asStateFlow()
@@ -45,11 +72,21 @@ class AccountViewModel(
       val result = authManager.signInWithCredentials(email, password)
       result.fold(
         onSuccess = { acct ->
-          _uiState.update { it.copy(isSigningIn = false, statusMessage = "Signed in as ${acct.screenName.ifBlank { email }}") }
+          _uiState.update {
+            it.copy(
+              isSigningIn = false,
+              statusMessage = "Signed in as ${acct.screenName.ifBlank { email }}"
+            )
+          }
           refreshAccountContent()
         },
         onFailure = { err ->
-          _uiState.update { it.copy(isSigningIn = false, errorMessage = err.message ?: "Sign-in failed.") }
+          _uiState.update {
+            it.copy(
+              isSigningIn = false,
+              errorMessage = err.message ?: "Sign-in failed."
+            )
+          }
         }
       )
     }
@@ -59,7 +96,12 @@ class AccountViewModel(
     val result = authManager.importWebViewSessionCookies(cookieString)
     return result.fold(
       onSuccess = { acct ->
-        _uiState.update { it.copy(errorMessage = null, statusMessage = "Signed in as ${acct.screenName}") }
+        _uiState.update {
+          it.copy(
+            errorMessage = null,
+            statusMessage = "Signed in as ${acct.screenName}"
+          )
+        }
         refreshAccountContent()
         true
       },
@@ -82,17 +124,35 @@ class AccountViewModel(
   }
 
   fun runManualSync() {
-    _uiState.update { it.copy(statusMessage = null, errorMessage = null) }
+    _uiState.update { it.copy(isSyncing = true, statusMessage = null, errorMessage = null) }
     viewModelScope.launch {
       when (val res = libraryRepository.syncSupportedAccountFavorites()) {
         is AppResult.Success -> _uiState.update {
-          it.copy(statusMessage = "Synced ${res.data} new favorites from Internet Archive.")
+          it.copy(
+            isSyncing = false,
+            statusMessage = "Profile synced: ${res.data} new favorite${if (res.data == 1) "" else "s"} added locally."
+          )
         }
         is AppResult.Error -> _uiState.update {
-          it.copy(errorMessage = res.message)
+          it.copy(isSyncing = false, errorMessage = res.message)
         }
         is AppResult.Loading -> Unit
       }
+      refreshAccountContent()
+    }
+  }
+
+  fun clearSearchHistory() {
+    viewModelScope.launch {
+      libraryRepository.clearSearchHistory()
+      _uiState.update { it.copy(statusMessage = "Search history cleared.") }
+    }
+  }
+
+  fun clearViewedHistory() {
+    viewModelScope.launch {
+      libraryRepository.clearViewedHistory()
+      _uiState.update { it.copy(statusMessage = "Viewed history cleared.") }
     }
   }
 

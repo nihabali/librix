@@ -308,6 +308,7 @@ private fun ItemBadgeRow(item: ArchiveItem, modifier: Modifier = Modifier) {
           style = MaterialTheme.typography.labelSmall,
           color = MaterialTheme.colorScheme.onPrimaryContainer,
           maxLines = 1,
+          softWrap = false,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
@@ -318,7 +319,8 @@ private fun ItemBadgeRow(item: ArchiveItem, modifier: Modifier = Modifier) {
         text = item.date.take(4),
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1
+        maxLines = 1,
+        softWrap = false
       )
     }
   }
@@ -405,90 +407,214 @@ fun ArchiveThumbnail(
 }
 
 @Composable
-fun LoadingStateView(
-  message: String = "Fetching from Internet Archive…",
-  modifier: Modifier = Modifier
-) {
+fun rememberShimmerBrush(): Brush {
   val transition = rememberInfiniteTransition(label = "librix_shimmer")
   val translateX by transition.animateFloat(
-    initialValue = -600f,
-    targetValue = 1600f,
+    initialValue = -500f,
+    targetValue = 1400f,
     animationSpec = infiniteRepeatable(
-      animation = tween(durationMillis = 1250, easing = LinearEasing),
+      animation = tween(durationMillis = 1200, easing = LinearEasing),
       repeatMode = RepeatMode.Restart
     ),
     label = "shimmer_x"
   )
-
   val baseColor = MaterialTheme.colorScheme.surfaceContainerHigh
-  val highlightColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.92f)
-  val shimmerBrush = Brush.linearGradient(
+  val highlightColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f)
+  return Brush.linearGradient(
     colors = listOf(baseColor, highlightColor, baseColor),
-    start = Offset(x = translateX - 360f, y = 0f),
-    end = Offset(x = translateX, y = 260f)
+    start = Offset(x = translateX - 320f, y = 0f),
+    end = Offset(x = translateX, y = 200f)
   )
+}
+
+@Composable
+fun LoadingStateView(
+  message: String = "Fetching from Internet Archive…",
+  viewMode: ViewMode = ViewMode.STANDARD_CARD,
+  gridColumns: Int = 2,
+  cardCornerRadiusDp: Int = 16,
+  itemSpacingDp: Int = 12,
+  modifier: Modifier = Modifier
+) {
+  val shimmer = rememberShimmerBrush()
+  val corner = cardCornerRadiusDp.dp
+  val cardBg = MaterialTheme.colorScheme.surfaceContainerLow
 
   Column(
     modifier = modifier
       .fillMaxWidth()
-      .padding(horizontal = 16.dp, vertical = 12.dp)
+      .padding(horizontal = 16.dp, vertical = 10.dp)
       .testTag("loading_shimmer_view"),
-    verticalArrangement = Arrangement.spacedBy(16.dp)
+    verticalArrangement = Arrangement.spacedBy(itemSpacingDp.dp)
   ) {
-    repeat(3) { index ->
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(16.dp))
-          .background(MaterialTheme.colorScheme.surfaceContainerLow)
-      ) {
-        // YouTube-style 16:9 media thumbnail skeleton
-        Box(
-          modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 9f)
-            .background(shimmerBrush)
-        )
-        // Avatar + Title + Subtitle skeleton row
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(12.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-          Box(
+    when (viewMode) {
+      ViewMode.LIST, ViewMode.COMPACT_CARD -> {
+        val thumbSize = if (viewMode == ViewMode.COMPACT_CARD) 60.dp else 72.dp
+        val count = if (viewMode == ViewMode.COMPACT_CARD) 6 else 5
+        repeat(count) { idx ->
+          Row(
             modifier = Modifier
-              .size(40.dp)
-              .clip(CircleShape)
-              .background(shimmerBrush)
-          )
-          Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(corner))
+              .background(cardBg)
+              .padding(if (viewMode == ViewMode.COMPACT_CARD) 8.dp else 12.dp),
+            verticalAlignment = Alignment.CenterVertically
           ) {
             Box(
               modifier = Modifier
-                .fillMaxWidth(if (index % 2 == 0) 0.92f else 0.78f)
-                .height(14.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(shimmerBrush)
+                .size(thumbSize)
+                .clip(RoundedCornerShape((cardCornerRadiusDp / 2).coerceAtLeast(6).dp))
+                .background(shimmer)
             )
+            Spacer(Modifier.width(12.dp))
+            Column(
+              modifier = Modifier.weight(1f),
+              verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth(if (idx % 2 == 0) 0.88f else 0.72f)
+                  .height(13.dp)
+                  .clip(RoundedCornerShape(5.dp))
+                  .background(shimmer)
+              )
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth(if (idx % 2 == 0) 0.50f else 0.60f)
+                  .height(11.dp)
+                  .clip(RoundedCornerShape(5.dp))
+                  .background(shimmer)
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                  modifier = Modifier
+                    .width(48.dp)
+                    .height(16.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(shimmer)
+                )
+                Box(
+                  modifier = Modifier
+                    .width(34.dp)
+                    .height(16.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(shimmer)
+                )
+              }
+            }
+            Spacer(Modifier.width(8.dp))
             Box(
               modifier = Modifier
-                .fillMaxWidth(if (index % 2 == 0) 0.56f else 0.64f)
-                .height(11.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(shimmerBrush)
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(shimmer)
             )
           }
-          Box(
-            modifier = Modifier
-              .width(42.dp)
-              .height(22.dp)
-              .clip(RoundedCornerShape(6.dp))
-              .background(shimmerBrush)
-          )
+        }
+      }
+
+      ViewMode.GRID -> {
+        val cols = gridColumns.coerceIn(2, 3)
+        repeat(2) { rowIdx ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(itemSpacingDp.dp)
+          ) {
+            repeat(cols) { colIdx ->
+              Column(
+                modifier = Modifier
+                  .weight(1f)
+                  .clip(RoundedCornerShape(corner))
+                  .background(cardBg)
+              ) {
+                Box(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.85f)
+                    .background(shimmer)
+                )
+                Column(
+                  modifier = Modifier.padding(10.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  Box(
+                    modifier = Modifier
+                      .fillMaxWidth(if ((rowIdx + colIdx) % 2 == 0) 0.9f else 0.75f)
+                      .height(12.dp)
+                      .clip(RoundedCornerShape(5.dp))
+                      .background(shimmer)
+                  )
+                  Box(
+                    modifier = Modifier
+                      .fillMaxWidth(0.55f)
+                      .height(10.dp)
+                      .clip(RoundedCornerShape(5.dp))
+                      .background(shimmer)
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      ViewMode.STANDARD_CARD -> {
+        repeat(2) { rowIdx ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(itemSpacingDp.dp)
+          ) {
+            repeat(2) { colIdx ->
+              Column(
+                modifier = Modifier
+                  .weight(1f)
+                  .clip(RoundedCornerShape(corner))
+                  .background(cardBg)
+              ) {
+                Box(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1.35f)
+                    .background(shimmer)
+                )
+                Column(
+                  modifier = Modifier.padding(10.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                  Box(
+                    modifier = Modifier
+                      .fillMaxWidth(if ((rowIdx + colIdx) % 2 == 0) 0.88f else 0.72f)
+                      .height(13.dp)
+                      .clip(RoundedCornerShape(5.dp))
+                      .background(shimmer)
+                  )
+                  Box(
+                    modifier = Modifier
+                      .fillMaxWidth(0.55f)
+                      .height(11.dp)
+                      .clip(RoundedCornerShape(5.dp))
+                      .background(shimmer)
+                  )
+                  Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                      modifier = Modifier
+                        .width(44.dp)
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(shimmer)
+                    )
+                    Box(
+                      modifier = Modifier
+                        .width(30.dp)
+                        .height(16.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(shimmer)
+                    )
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -503,6 +629,179 @@ fun LoadingStateView(
           .fillMaxWidth()
           .padding(top = 4.dp)
       )
+    }
+  }
+}
+
+@Composable
+fun ItemDetailsLoadingSkeleton(
+  modifier: Modifier = Modifier
+) {
+  val shimmer = rememberShimmerBrush()
+  val cardBg = MaterialTheme.colorScheme.surfaceContainerLow
+
+  Column(
+    modifier = modifier
+      .fillMaxWidth()
+      .padding(16.dp)
+      .testTag("details_loading_shimmer"),
+    verticalArrangement = Arrangement.spacedBy(16.dp)
+  ) {
+    // Cover + title/meta header skeleton
+    Row(modifier = Modifier.fillMaxWidth()) {
+      Box(
+        modifier = Modifier
+          .width(120.dp)
+          .height(164.dp)
+          .clip(RoundedCornerShape(14.dp))
+          .background(shimmer)
+      )
+      Spacer(Modifier.width(14.dp))
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+      ) {
+        Box(
+          modifier = Modifier
+            .width(84.dp)
+            .height(22.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(shimmer)
+        )
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(20.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(shimmer)
+        )
+        Box(
+          modifier = Modifier
+            .fillMaxWidth(0.76f)
+            .height(20.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(shimmer)
+        )
+        Box(
+          modifier = Modifier
+            .fillMaxWidth(0.55f)
+            .height(14.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(shimmer)
+        )
+        Box(
+          modifier = Modifier
+            .fillMaxWidth(0.45f)
+            .height(12.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(shimmer)
+        )
+      }
+    }
+
+    // Action buttons row skeleton
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Box(
+        modifier = Modifier
+          .weight(1f)
+          .height(42.dp)
+          .clip(RoundedCornerShape(99.dp))
+          .background(shimmer)
+      )
+      Box(
+        modifier = Modifier
+          .weight(0.9f)
+          .height(42.dp)
+          .clip(RoundedCornerShape(99.dp))
+          .background(shimmer)
+      )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      repeat(3) {
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .height(38.dp)
+            .clip(RoundedCornerShape(99.dp))
+            .background(shimmer)
+        )
+      }
+    }
+
+    // Description block skeleton
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Box(
+        modifier = Modifier
+          .width(110.dp)
+          .height(18.dp)
+          .clip(RoundedCornerShape(6.dp))
+          .background(shimmer)
+      )
+      repeat(3) { i ->
+        Box(
+          modifier = Modifier
+            .fillMaxWidth(if (i == 2) 0.65f else 1f)
+            .height(13.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(shimmer)
+        )
+      }
+    }
+
+    // Metadata card skeleton
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(RoundedCornerShape(14.dp))
+        .background(cardBg)
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      repeat(4) { i ->
+        Box(
+          modifier = Modifier
+            .fillMaxWidth(if (i % 2 == 0) 0.85f else 0.68f)
+            .height(12.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(shimmer)
+        )
+      }
+    }
+
+    // File rows skeleton
+    repeat(3) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(cardBg)
+          .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth(0.75f)
+              .height(13.dp)
+              .clip(RoundedCornerShape(5.dp))
+              .background(shimmer)
+          )
+          Box(
+            modifier = Modifier
+              .fillMaxWidth(0.45f)
+              .height(11.dp)
+              .clip(RoundedCornerShape(5.dp))
+              .background(shimmer)
+          )
+        }
+        Spacer(Modifier.width(10.dp))
+        Box(
+          modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .background(shimmer)
+        )
+      }
     }
   }
 }

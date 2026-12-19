@@ -200,14 +200,10 @@ class LibraryRepository(
   suspend fun clearSearchHistory() = historyDao.clearSearchHistory()
 
   /**
-   * Explicit, user-initiated manual sync that pulls supported Internet Archive account favorites
-   * into local Favorites. Never uploads private local collections without server support.
+   * Explicit, user-initiated Sync Profile action triggered from the signed-in Profile screen.
+   * Pulls supported Internet Archive account favorites into local Favorites and merges cleanly.
    */
   suspend fun syncSupportedAccountFavorites(): AppResult<Int> {
-    val prefs = settingsDataStore.getCurrent()
-    if (!prefs.manualSyncEnabled) {
-      return AppResult.Error("Enable Manual Sync in Settings before syncing.", isRetryable = false)
-    }
     return when (val result = archiveRepository.fetchAccountFavorites()) {
       is AppResult.Success -> {
         var added = 0

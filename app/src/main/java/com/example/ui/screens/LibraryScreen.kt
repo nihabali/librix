@@ -97,7 +97,7 @@ fun LibraryScreen(
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
     topBar = {
       TopAppBar(
-        title = { Text("Personal Library") },
+        title = { Text("Personal Library", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         actions = {
           IconButton(onClick = onOpenDownloads, modifier = Modifier.testTag("lib_downloads_btn")) {
             Icon(Icons.Default.Download, contentDescription = "Download Manager")
@@ -132,7 +132,7 @@ fun LibraryScreen(
           Tab(
             selected = selectedTab == idx,
             onClick = { selectedTab = idx },
-            text = { Text(title) }
+            text = { Text(title, maxLines = 1, softWrap = false) }
           )
         }
       }

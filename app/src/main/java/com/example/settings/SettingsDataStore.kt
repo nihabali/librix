@@ -27,10 +27,14 @@ class SettingsDataStore(private val context: Context) {
   private object Keys {
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+    val PURE_BLACK_DARK = booleanPreferencesKey("pure_black_dark")
     val MONOCHROME_MODE = booleanPreferencesKey("monochrome_mode")
     val COLOR_PALETTE = stringPreferencesKey("color_palette")
     val ACCENT_OVERRIDE = longPreferencesKey("accent_override")
     val HAS_ACCENT_OVERRIDE = booleanPreferencesKey("has_accent_override")
+    val CUSTOM_SECONDARY = longPreferencesKey("custom_secondary")
+    val HAS_CUSTOM_SECONDARY = booleanPreferencesKey("has_custom_secondary")
+    val FORCE_HIGH_REFRESH = booleanPreferencesKey("force_high_refresh_rate")
     val VIEW_MODE = stringPreferencesKey("view_mode")
     val CARD_RADIUS = intPreferencesKey("card_radius")
     val CARD_DENSITY_COMPACT = booleanPreferencesKey("card_density_compact")
@@ -58,12 +62,16 @@ class SettingsDataStore(private val context: Context) {
 
   val preferences: Flow<AppPreferences> = context.librixDataStore.data.map { p ->
     val hasAccent = p[Keys.HAS_ACCENT_OVERRIDE] ?: false
+    val hasSecondary = p[Keys.HAS_CUSTOM_SECONDARY] ?: false
     AppPreferences(
       themeMode = ThemeMode.fromId(p[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.id),
       dynamicColor = p[Keys.DYNAMIC_COLOR] ?: false,
+      pureBlackDarkMode = p[Keys.PURE_BLACK_DARK] ?: false,
       monochromeMode = p[Keys.MONOCHROME_MODE] ?: false,
-      colorPalette = ColorPalettePreset.fromId(p[Keys.COLOR_PALETTE] ?: ColorPalettePreset.ARCHIVAL_NAVY.id),
+      colorPalette = ColorPalettePreset.fromId(p[Keys.COLOR_PALETTE] ?: ColorPalettePreset.INDIGO.id),
       accentOverrideHex = if (hasAccent) p[Keys.ACCENT_OVERRIDE] else null,
+      customSecondaryHex = if (hasSecondary) p[Keys.CUSTOM_SECONDARY] else null,
+      forceHighRefreshRate = p[Keys.FORCE_HIGH_REFRESH] ?: false,
       viewMode = ViewMode.fromId(p[Keys.VIEW_MODE] ?: ViewMode.STANDARD_CARD.id),
       cardCornerRadiusDp = p[Keys.CARD_RADIUS] ?: 16,
       cardDensityCompact = p[Keys.CARD_DENSITY_COMPACT] ?: false,
@@ -97,23 +105,29 @@ class SettingsDataStore(private val context: Context) {
     it[Keys.DYNAMIC_COLOR] = enabled
     if (enabled) it[Keys.MONOCHROME_MODE] = false
   }
+  suspend fun setPureBlackDarkMode(enabled: Boolean) = edit {
+    it[Keys.PURE_BLACK_DARK] = enabled
+  }
+  suspend fun setForceHighRefreshRate(enabled: Boolean) = edit {
+    it[Keys.FORCE_HIGH_REFRESH] = enabled
+  }
   suspend fun setMonochromeMode(enabled: Boolean) = edit {
     it[Keys.MONOCHROME_MODE] = enabled
     if (enabled) {
       it[Keys.DYNAMIC_COLOR] = false
       it[Keys.HAS_ACCENT_OVERRIDE] = false
+      it[Keys.HAS_CUSTOM_SECONDARY] = false
       it[Keys.COLOR_PALETTE] = ColorPalettePreset.MONOCHROME.id
     } else if (it[Keys.COLOR_PALETTE] == ColorPalettePreset.MONOCHROME.id) {
-      it[Keys.COLOR_PALETTE] = ColorPalettePreset.ARCHIVAL_NAVY.id
+      it[Keys.COLOR_PALETTE] = ColorPalettePreset.INDIGO.id
     }
   }
   suspend fun setColorPalette(preset: ColorPalettePreset) = edit {
     it[Keys.COLOR_PALETTE] = preset.id
     it[Keys.HAS_ACCENT_OVERRIDE] = false
+    it[Keys.HAS_CUSTOM_SECONDARY] = false
     it[Keys.MONOCHROME_MODE] = (preset == ColorPalettePreset.MONOCHROME)
-    if (preset == ColorPalettePreset.MONOCHROME) {
-      it[Keys.DYNAMIC_COLOR] = false
-    }
+    it[Keys.DYNAMIC_COLOR] = false
   }
 
   suspend fun setAccentOverride(hex: Long?) = edit {
@@ -123,6 +137,20 @@ class SettingsDataStore(private val context: Context) {
       it[Keys.ACCENT_OVERRIDE] = hex
       it[Keys.HAS_ACCENT_OVERRIDE] = true
       it[Keys.MONOCHROME_MODE] = false
+      it[Keys.DYNAMIC_COLOR] = false
+    }
+  }
+
+  suspend fun setCustomPalette(primaryHex: Long, secondaryHex: Long?) = edit {
+    it[Keys.DYNAMIC_COLOR] = false
+    it[Keys.MONOCHROME_MODE] = false
+    it[Keys.ACCENT_OVERRIDE] = primaryHex
+    it[Keys.HAS_ACCENT_OVERRIDE] = true
+    if (secondaryHex != null) {
+      it[Keys.CUSTOM_SECONDARY] = secondaryHex
+      it[Keys.HAS_CUSTOM_SECONDARY] = true
+    } else {
+      it[Keys.HAS_CUSTOM_SECONDARY] = false
     }
   }
 
@@ -156,6 +184,7 @@ class SettingsDataStore(private val context: Context) {
     context.librixDataStore.edit { p ->
       p[Keys.THEME_MODE] = prefs.themeMode.id
       p[Keys.DYNAMIC_COLOR] = prefs.dynamicColor
+      p[Keys.PURE_BLACK_DARK] = prefs.pureBlackDarkMode
       p[Keys.MONOCHROME_MODE] = prefs.monochromeMode
       p[Keys.COLOR_PALETTE] = prefs.colorPalette.id
       if (prefs.accentOverrideHex != null) {
@@ -164,6 +193,13 @@ class SettingsDataStore(private val context: Context) {
       } else {
         p[Keys.HAS_ACCENT_OVERRIDE] = false
       }
+      if (prefs.customSecondaryHex != null) {
+        p[Keys.CUSTOM_SECONDARY] = prefs.customSecondaryHex
+        p[Keys.HAS_CUSTOM_SECONDARY] = true
+      } else {
+        p[Keys.HAS_CUSTOM_SECONDARY] = false
+      }
+      p[Keys.FORCE_HIGH_REFRESH] = prefs.forceHighRefreshRate
       p[Keys.VIEW_MODE] = prefs.viewMode.id
       p[Keys.CARD_RADIUS] = prefs.cardCornerRadiusDp
       p[Keys.CARD_DENSITY_COMPACT] = prefs.cardDensityCompact

@@ -119,8 +119,16 @@ data class ArchiveFile(
       return lower.endsWith(".srt") || lower.endsWith(".vtt")
     }
 
+  val isImage: Boolean
+    get() {
+      val lower = name.lowercase()
+      return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
+        lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".bmp") ||
+        format.contains("JPEG", ignoreCase = true) || format.contains("PNG", ignoreCase = true)
+    }
+
   val isStreamableOrReadable: Boolean
-    get() = isPdf || isEpub || isAudio || isVideo
+    get() = isPdf || isEpub || isAudio || isVideo || isImage
 }
 
 data class ItemMetadata(

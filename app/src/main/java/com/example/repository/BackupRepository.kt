@@ -414,9 +414,12 @@ class BackupRepository(
         val restored = AppPreferences(
           themeMode = ThemeMode.fromId(p.optString("themeMode", "system")),
           dynamicColor = p.optBoolean("dynamicColor", false),
+          pureBlackDarkMode = p.optBoolean("pureBlackDarkMode", false),
           monochromeMode = p.optBoolean("monochromeMode", false),
-          colorPalette = ColorPalettePreset.fromId(p.optString("colorPalette", "archival_navy")),
+          colorPalette = ColorPalettePreset.fromId(p.optString("colorPalette", "indigo")),
           accentOverrideHex = if (p.has("accentOverrideHex")) p.optLong("accentOverrideHex") else null,
+          customSecondaryHex = if (p.has("customSecondaryHex")) p.optLong("customSecondaryHex") else null,
+          forceHighRefreshRate = p.optBoolean("forceHighRefreshRate", false),
           viewMode = ViewMode.fromId(p.optString("viewMode", "standard")),
           cardCornerRadiusDp = p.optInt("cardCornerRadiusDp", 16),
           cardDensityCompact = p.optBoolean("cardDensityCompact", false),
@@ -576,9 +579,12 @@ class BackupRepository(
       root.put("preferences", JSONObject().apply {
         put("themeMode", prefs.themeMode.id)
         put("dynamicColor", prefs.dynamicColor)
+        put("pureBlackDarkMode", prefs.pureBlackDarkMode)
         put("monochromeMode", prefs.monochromeMode)
         put("colorPalette", prefs.colorPalette.id)
         prefs.accentOverrideHex?.let { put("accentOverrideHex", it) }
+        prefs.customSecondaryHex?.let { put("customSecondaryHex", it) }
+        put("forceHighRefreshRate", prefs.forceHighRefreshRate)
         put("viewMode", prefs.viewMode.id)
         put("cardCornerRadiusDp", prefs.cardCornerRadiusDp)
         put("cardDensityCompact", prefs.cardDensityCompact)

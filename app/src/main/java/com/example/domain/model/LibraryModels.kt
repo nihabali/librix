@@ -17,16 +17,22 @@ enum class ColorPalettePreset(
   val secondaryHex: Long,
   val tertiaryHex: Long
 ) {
-  ARCHIVAL_NAVY("archival_navy", "Archival Navy", 0xFF1E3A5F, 0xFF9E6B24, 0xFF2E6F5E),
-  WARM_PARCHMENT("warm_parchment", "Warm Folio", 0xFF6B4423, 0xFF8C5E35, 0xFF3E6B52),
-  MIDNIGHT_GOLD("midnight_gold", "Obsidian Gold", 0xFF273447, 0xFFB8862D, 0xFF4A6B82),
-  BOTANICAL_SAGE("botanical_sage", "Botanical Sage", 0xFF244D42, 0xFF8A6D3B, 0xFF3A5A78),
-  CRIMSON_CODEX("crimson_codex", "Crimson Codex", 0xFF6E2630, 0xFF9B7132, 0xFF2B4C65),
+  INDIGO("indigo", "Librix Indigo", 0xFF3F51B5, 0xFF5C6BC0, 0xFF00897B),
+  EMERALD("emerald", "Emerald", 0xFF00897B, 0xFF26A69A, 0xFF0288D1),
+  SKY_BLUE("sky_blue", "Sky Blue", 0xFF0288D1, 0xFF039BE5, 0xFF00897B),
+  PURPLE("purple", "Royal Purple", 0xFF7B1FA2, 0xFF9C27B0, 0xFF3F51B5),
+  CRIMSON("crimson", "Crimson", 0xFFD32F2F, 0xFFE53935, 0xFF5C6BC0),
+  ORANGE("orange", "Amber Orange", 0xFFF57C00, 0xFFFF9800, 0xFF3F51B5),
+  MIDNIGHT("midnight", "Midnight Slate", 0xFF334155, 0xFF475569, 0xFF0288D1),
   MONOCHROME("monochrome", "Monochrome", 0xFF141414, 0xFF525252, 0xFF737373);
 
   companion object {
-    fun fromId(id: String): ColorPalettePreset =
-      entries.firstOrNull { it.id == id } ?: ARCHIVAL_NAVY
+    fun fromId(id: String): ColorPalettePreset = when (id) {
+      "archival_navy", "warm_parchment", "midnight_gold" -> INDIGO
+      "botanical_sage" -> EMERALD
+      "crimson_codex" -> CRIMSON
+      else -> entries.firstOrNull { it.id == id } ?: INDIGO
+    }
   }
 }
 
@@ -95,9 +101,12 @@ data class UserAccount(
 data class AppPreferences(
   val themeMode: ThemeMode = ThemeMode.SYSTEM,
   val dynamicColor: Boolean = false,
+  val pureBlackDarkMode: Boolean = false,
   val monochromeMode: Boolean = false,
-  val colorPalette: ColorPalettePreset = ColorPalettePreset.ARCHIVAL_NAVY,
+  val colorPalette: ColorPalettePreset = ColorPalettePreset.INDIGO,
   val accentOverrideHex: Long? = null,
+  val customSecondaryHex: Long? = null,
+  val forceHighRefreshRate: Boolean = false,
   val viewMode: ViewMode = ViewMode.STANDARD_CARD,
   val cardCornerRadiusDp: Int = 16,
   val cardDensityCompact: Boolean = false,

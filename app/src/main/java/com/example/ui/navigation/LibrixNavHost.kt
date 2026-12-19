@@ -26,6 +26,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -44,6 +47,7 @@ import com.example.core.FormatUtils
 import com.example.database.DownloadTaskEntity
 import com.example.di.AppContainer
 import com.example.domain.model.ArchiveItem
+import com.example.ui.components.ImagePreviewDialog
 import com.example.ui.components.MiniAudioPlayerBar
 import com.example.ui.screens.AccountScreen
 import com.example.ui.screens.AudioPlayerScreen
@@ -137,6 +141,7 @@ fun LibrixAppRoot(
   val currentRoute = navBackStackEntry?.destination?.route
   val topLevelRoutes = BottomNavTab.entries.map { it.route }.toSet()
   val showChrome = currentRoute in topLevelRoutes
+  var previewDownloadTask by remember { mutableStateOf<DownloadTaskEntity?>(null) }
 
   fun shareItem(title: String, url: String) {
     val intent = Intent(Intent.ACTION_SEND).apply {
@@ -155,14 +160,17 @@ fun LibrixAppRoot(
 
   fun openDownloadedTask(task: DownloadTaskEntity) {
     val lower = task.fileName.lowercase()
+    val localFile = java.io.File(task.localFilePath)
+    val validLocal = localFile.takeIf { it.exists() }
     when {
       lower.endsWith(".pdf") -> navController.navigate(
-        LibrixRoutes.pdfReader(task.identifier, task.itemTitle, task.fileName, task.localFilePath, task.thumbnailUrl)
+        LibrixRoutes.pdfReader(task.identifier, task.itemTitle, task.fileName, validLocal?.absolutePath, task.thumbnailUrl)
       )
       lower.endsWith(".epub") -> navController.navigate(
-        LibrixRoutes.epubReader(task.identifier, task.itemTitle, task.fileName, task.localFilePath, task.thumbnailUrl)
+        LibrixRoutes.epubReader(task.identifier, task.itemTitle, task.fileName, validLocal?.absolutePath, task.thumbnailUrl)
       )
-      lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".flac") || lower.endsWith(".m4a") -> {
+      lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".flac") ||
+        lower.endsWith(".m4a") || lower.endsWith(".wav") || lower.endsWith(".opus") -> {
         val fileObj = com.example.domain.model.ArchiveFile(
           name = task.fileName,
           format = task.format,
@@ -180,22 +188,27 @@ fun LibrixAppRoot(
           thumbnailUrl = task.thumbnailUrl,
           audioFiles = listOf(fileObj),
           startFileName = task.fileName,
-          localFilesMap = mapOf(task.fileName to java.io.File(task.localFilePath))
+          localFilesMap = if (validLocal != null) mapOf(task.fileName to validLocal) else emptyMap()
         )
         navController.navigate(LibrixRoutes.AUDIO_PLAYER)
       }
-      lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") -> {
+      lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") ||
+        lower.endsWith(".ogv") || lower.endsWith(".m4v") -> {
         navController.navigate(
           LibrixRoutes.videoPlayer(
             id = task.identifier,
             title = task.itemTitle,
             creator = "Offline Library",
             file = task.fileName,
-            local = task.localFilePath,
+            local = validLocal?.absolutePath,
             thumb = task.thumbnailUrl,
             subs = emptyList()
           )
         )
+      }
+      lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
+        lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".bmp") -> {
+        previewDownloadTask = task
       }
       else -> libraryVm.openDownloadExternally(task)
     }
@@ -517,7 +530,12 @@ fun LibrixAppRoot(
               preferences = preferences,
               onBack = { navController.popBackStack() },
               onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
-              onOpenBrowserUrl = { url -> openExternalUrl(url) }
+              onOpenBrowserUrl = { url -> openExternalUrl(url) },
+              onOpenCollection = { colId -> navController.navigate(LibrixRoutes.collection(colId)) },
+              onRunSearch = { query, _ ->
+                searchVm.executeSearch(query)
+                navController.navigate(LibrixRoutes.SEARCH)
+              }
             )
           }
 
@@ -531,9 +549,7 @@ fun LibrixAppRoot(
           composable(LibrixRoutes.SETTINGS) {
             SettingsScreen(
               viewModel = settingsVm,
-              isSignedIn = account.isSignedIn,
               onBack = { navController.popBackStack() },
-              onOpenAccount = { navController.navigate(LibrixRoutes.ACCOUNT) },
               onOpenDownloads = { navController.navigate(LibrixRoutes.DOWNLOADS) },
               onOpenBackup = { navController.navigate(LibrixRoutes.BACKUP) },
               onOpenExternalUrl = { url -> openExternalUrl(url) }
@@ -541,6 +557,18 @@ fun LibrixAppRoot(
           }
         }
       }
+    }
+
+    previewDownloadTask?.let { task ->
+      val f = java.io.File(task.localFilePath)
+      val model: Any = if (f.exists()) f else task.downloadUrl
+      ImagePreviewDialog(
+        title = task.fileName.substringAfterLast('/'),
+        subtitle = task.itemTitle,
+        imageModel = model,
+        onDismiss = { previewDownloadTask = null },
+        onShare = { shareItem(task.fileName.substringAfterLast('/'), task.downloadUrl) }
+      )
     }
   }
 }

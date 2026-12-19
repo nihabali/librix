@@ -16,11 +16,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Downloading
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -149,8 +151,14 @@ fun DownloadTaskCard(
   } else 0f
   val pct = (progress * 100).toInt()
 
+  val isCompleted = state == DownloadState.COMPLETED
   Card(
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    onClick = { if (isCompleted) onOpen() },
+    enabled = isCompleted,
+    colors = CardDefaults.cardColors(
+      containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+      disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ),
     shape = RoundedCornerShape(14.dp),
     modifier = Modifier
       .fillMaxWidth()
@@ -258,8 +266,22 @@ fun DownloadTaskCard(
               }
             }
             DownloadState.COMPLETED -> {
-              IconButton(onClick = onOpen) {
-                Icon(Icons.Default.FolderOpen, contentDescription = "Open file")
+              val lower = task.fileName.lowercase()
+              val openIcon = when {
+                lower.endsWith(".pdf") || lower.endsWith(".epub") -> Icons.AutoMirrored.Filled.MenuBook
+                lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
+                  lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".bmp") -> Icons.Default.Image
+                lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".flac") ||
+                  lower.endsWith(".m4a") || lower.endsWith(".wav") || lower.endsWith(".opus") ||
+                  lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") ||
+                  lower.endsWith(".ogv") || lower.endsWith(".m4v") -> Icons.Default.PlayArrow
+                else -> Icons.Default.FolderOpen
+              }
+              IconButton(
+                onClick = onOpen,
+                modifier = Modifier.testTag("download_open_${task.id}")
+              ) {
+                Icon(openIcon, contentDescription = "Open or play file", tint = MaterialTheme.colorScheme.primary)
               }
               IconButton(onClick = onDelete) {
                 Icon(Icons.Default.DeleteOutline, contentDescription = "Delete file")

@@ -252,7 +252,13 @@ fun SearchScreen(
 
       // Results / History / States
       when {
-        uiState.isLoading -> LoadingStateView("Searching Internet Archive…")
+        uiState.isLoading -> LoadingStateView(
+          message = "Searching Internet Archive…",
+          viewMode = preferences.viewMode,
+          gridColumns = preferences.gridColumns,
+          cardCornerRadiusDp = preferences.cardCornerRadiusDp,
+          itemSpacingDp = preferences.itemSpacingDp
+        )
         uiState.errorMessage != null && uiState.results.isEmpty() -> ErrorStateView(
           message = uiState.errorMessage.orEmpty(),
           onRetry = { viewModel.executeSearch() }

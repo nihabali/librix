@@ -2,7 +2,9 @@ package com.example.download
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
@@ -10,8 +12,8 @@ import android.provider.DocumentsContract
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
-import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.example.MainActivity
 import com.example.R
 import com.example.core.FormatUtils
 import com.example.database.LibrixDatabase
@@ -44,7 +46,9 @@ class DownloadWorker(
 
     ensureChannel()
     if (prefs.downloadNotifications) {
-      setForeground(createForegroundInfo(task.fileName, 0, task.id.hashCode()))
+      runCatching {
+        setForeground(createForegroundInfo(taskId, task.fileName, 0, task.downloadedBytes, task.totalBytes, taskId.hashCode()))
+      }
     }
 
     val targetFile = File(task.localFilePath)
@@ -147,6 +151,9 @@ class DownloadWorker(
                     updatedAt = System.currentTimeMillis()
                   )
                 )
+                if (prefs.downloadNotifications && targetState == DownloadState.PAUSED.id) {
+                  postPausedNotification(taskId, task.fileName, downloaded, totalBytes, taskId.hashCode())
+                }
                 return@withContext Result.success()
               }
 
@@ -178,7 +185,9 @@ class DownloadWorker(
 
                 if (prefs.downloadNotifications) {
                   val pct = if (totalBytes > 0L) ((downloaded * 100) / totalBytes).toInt() else -1
-                  setForeground(createForegroundInfo(task.fileName, pct, task.id.hashCode()))
+                  runCatching {
+                    setForeground(createForegroundInfo(taskId, task.fileName, pct, downloaded, totalBytes, taskId.hashCode()))
+                  }
                 }
 
                 lastUiUpdateMs = now
@@ -207,7 +216,8 @@ class DownloadWorker(
             )
           )
           if (prefs.downloadNotifications) {
-            postCompletionNotification(task.fileName, task.id.hashCode())
+            notificationManager.cancel(taskId.hashCode() + 20000)
+            postCompletionNotification(task.fileName, taskId.hashCode())
           }
         }
       }
@@ -274,15 +284,61 @@ class DownloadWorker(
     }
   }
 
-  private fun createForegroundInfo(fileName: String, progressPercent: Int, notificationId: Int): ForegroundInfo {
-    val cancelIntent = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
+  private fun openAppPendingIntent(requestCode: Int): PendingIntent {
+    val intent = Intent(applicationContext, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    return PendingIntent.getActivity(
+      applicationContext,
+      requestCode,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+  }
+
+  private fun actionPendingIntent(action: String, taskId: String, requestCode: Int): PendingIntent {
+    val intent = Intent(applicationContext, DownloadActionReceiver::class.java).apply {
+      this.action = action
+      putExtra(DownloadActionReceiver.EXTRA_TASK_ID, taskId)
+    }
+    return PendingIntent.getBroadcast(
+      applicationContext,
+      requestCode,
+      intent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+  }
+
+  private fun createForegroundInfo(
+    taskId: String,
+    fileName: String,
+    progressPercent: Int,
+    downloadedBytes: Long,
+    totalBytes: Long,
+    notificationId: Int
+  ): ForegroundInfo {
+    val shortName = fileName.substringAfterLast('/')
+    val detailText = if (totalBytes > 0L) {
+      val remaining = (totalBytes - downloadedBytes).coerceAtLeast(0L)
+      "${FormatUtils.formatBytes(downloadedBytes)} / ${FormatUtils.formatBytes(totalBytes)} (${FormatUtils.formatBytes(remaining)} left)"
+    } else if (downloadedBytes > 0L) {
+      "${FormatUtils.formatBytes(downloadedBytes)} downloaded"
+    } else {
+      "Preparing download…"
+    }
+
+    val pauseIntent = actionPendingIntent(DownloadActionReceiver.ACTION_PAUSE, taskId, notificationId + 1)
+    val cancelIntent = actionPendingIntent(DownloadActionReceiver.ACTION_CANCEL, taskId, notificationId + 2)
+
     val builder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-      .setContentTitle("Downloading $fileName")
-      .setContentText(if (progressPercent >= 0) "$progressPercent% complete" else "Downloading…")
+      .setContentTitle(shortName)
+      .setContentText(if (progressPercent >= 0) "$progressPercent% • $detailText" else detailText)
       .setSmallIcon(android.R.drawable.stat_sys_download)
+      .setContentIntent(openAppPendingIntent(notificationId))
       .setOngoing(true)
       .setOnlyAlertOnce(true)
-      .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Pause", cancelIntent)
+      .addAction(android.R.drawable.ic_media_pause, "Pause", pauseIntent)
+      .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelIntent)
 
     if (progressPercent >= 0) {
       builder.setProgress(100, progressPercent, false)
@@ -298,11 +354,42 @@ class DownloadWorker(
     }
   }
 
+  private fun postPausedNotification(
+    taskId: String,
+    fileName: String,
+    downloadedBytes: Long,
+    totalBytes: Long,
+    notificationId: Int
+  ) {
+    val shortName = fileName.substringAfterLast('/')
+    val pct = if (totalBytes > 0L) ((downloadedBytes * 100) / totalBytes).toInt() else 0
+    val text = if (totalBytes > 0L) {
+      "Paused at $pct% (${FormatUtils.formatBytes(downloadedBytes)} / ${FormatUtils.formatBytes(totalBytes)})"
+    } else {
+      "Paused (${FormatUtils.formatBytes(downloadedBytes)})"
+    }
+    val resumeIntent = actionPendingIntent(DownloadActionReceiver.ACTION_RESUME, taskId, notificationId + 3)
+    val cancelIntent = actionPendingIntent(DownloadActionReceiver.ACTION_CANCEL, taskId, notificationId + 4)
+
+    val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+      .setContentTitle(shortName)
+      .setContentText(text)
+      .setSmallIcon(android.R.drawable.stat_sys_download_done)
+      .setContentIntent(openAppPendingIntent(notificationId + 20000))
+      .setProgress(100, pct, false)
+      .setAutoCancel(true)
+      .addAction(android.R.drawable.ic_media_play, "Resume", resumeIntent)
+      .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelIntent)
+      .build()
+    notificationManager.notify(notificationId + 20000, notification)
+  }
+
   private fun postCompletionNotification(fileName: String, notificationId: Int) {
     val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
       .setContentTitle("Download complete")
-      .setContentText(fileName)
+      .setContentText(fileName.substringAfterLast('/'))
       .setSmallIcon(android.R.drawable.stat_sys_download_done)
+      .setContentIntent(openAppPendingIntent(notificationId + 10000))
       .setAutoCancel(true)
       .build()
     notificationManager.notify(notificationId + 10000, notification)

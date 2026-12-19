@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -28,6 +33,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
@@ -61,10 +67,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AppResult
 import com.example.core.FormatUtils
@@ -74,7 +82,8 @@ import com.example.domain.model.DownloadState
 import com.example.domain.model.ItemMetadata
 import com.example.ui.components.ArchiveThumbnail
 import com.example.ui.components.ErrorStateView
-import com.example.ui.components.LoadingStateView
+import com.example.ui.components.ImagePreviewDialog
+import com.example.ui.components.ItemDetailsLoadingSkeleton
 import com.example.ui.components.mediaTypeDisplayLabel
 import com.example.ui.viewmodel.ItemDetailsViewModel
 import java.io.File
@@ -101,8 +110,35 @@ fun ItemDetailsScreen(
   var showCollectionDialog by remember { mutableStateOf(false) }
   var showDownloadPicker by remember { mutableStateOf(false) }
   var showReadPicker by remember { mutableStateOf(false) }
+  var previewImageFile by remember { mutableStateOf<ArchiveFile?>(null) }
   var filesExpanded by remember { mutableStateOf(false) }
   var fileQuery by remember { mutableStateOf("") }
+  var pendingDownloadFile by remember { mutableStateOf<ArchiveFile?>(null) }
+
+  val context = LocalContext.current
+  val notifPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) {
+    pendingDownloadFile?.let { file ->
+      viewModel.startDownload(file)
+    }
+    pendingDownloadFile = null
+  }
+
+  fun startDownloadWithPermission(file: ArchiveFile) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      val granted = ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS
+      ) == PackageManager.PERMISSION_GRANTED
+      if (!granted) {
+        pendingDownloadFile = file
+        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        return
+      }
+    }
+    viewModel.startDownload(file)
+  }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -130,8 +166,7 @@ fun ItemDetailsScreen(
     }
   ) { innerPadding ->
     when (val res = metaState) {
-      is AppResult.Loading -> LoadingStateView(
-        message = "Loading metadata from Internet Archive…",
+      is AppResult.Loading -> ItemDetailsLoadingSkeleton(
         modifier = Modifier.padding(innerPadding)
       )
       is AppResult.Error -> ErrorStateView(
@@ -521,7 +556,7 @@ fun ItemDetailsScreen(
                 file = file,
                 downloadTask = dlTask,
                 isRestricted = meta.isRestricted || meta.isDark,
-                onDownload = { viewModel.startDownload(file) },
+                onDownload = { startDownloadWithPermission(file) },
                 onOpenOrPlay = {
                   val localFile = localFilesMap[file.name]
                   when {
@@ -529,6 +564,7 @@ fun ItemDetailsScreen(
                     file.isPdf -> onOpenPdf(meta.identifier, meta.title, file.name, localFile?.absolutePath, meta.thumbnailUrl)
                     file.isAudio -> onPlayAudio(meta, file, localFilesMap)
                     file.isVideo -> onWatchVideo(meta, file, subtitleFiles, localFile)
+                    file.isImage -> previewImageFile = file
                   }
                 }
               )
@@ -622,7 +658,7 @@ fun ItemDetailsScreen(
                   OutlinedButton(
                     onClick = {
                       showDownloadPicker = false
-                      viewModel.startDownload(f)
+                      startDownloadWithPermission(f)
                     },
                     modifier = Modifier.fillMaxWidth()
                   ) {
@@ -648,6 +684,32 @@ fun ItemDetailsScreen(
             }
           )
         }
+      }
+    }
+
+    previewImageFile?.let { imgFile ->
+      val meta = (metaState as? AppResult.Success)?.data
+      if (meta != null) {
+        val localTask = downloadsMap[imgFile.name]
+        val localFile = localTask?.takeIf { it.state == DownloadState.COMPLETED.id }?.let { File(it.localFilePath) }
+        val model: Any = if (localFile != null && localFile.exists()) {
+          localFile
+        } else {
+          FormatUtils.downloadUrlFor(meta.identifier, imgFile.name)
+        }
+        ImagePreviewDialog(
+          title = imgFile.title ?: imgFile.name.substringAfterLast('/'),
+          subtitle = buildString {
+            append(imgFile.format)
+            if (imgFile.sizeBytes > 0) append(" • ${FormatUtils.formatBytes(imgFile.sizeBytes)}")
+          },
+          imageModel = model,
+          onDismiss = { previewImageFile = null },
+          onDownload = if (localFile == null) {
+            { startDownloadWithPermission(imgFile) }
+          } else null,
+          onShare = { onShare(imgFile.name.substringAfterLast('/'), FormatUtils.downloadUrlFor(meta.identifier, imgFile.name)) }
+        )
       }
     }
 
@@ -697,8 +759,14 @@ private fun FileRowCard(
   onDownload: () -> Unit,
   onOpenOrPlay: () -> Unit
 ) {
+  val canPreview = !isRestricted && file.isStreamableOrReadable
   Card(
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    onClick = { if (canPreview) onOpenOrPlay() },
+    enabled = canPreview,
+    colors = CardDefaults.cardColors(
+      containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+      disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ),
     shape = RoundedCornerShape(12.dp)
   ) {
     Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -707,6 +775,7 @@ private fun FileRowCard(
           Text(
             text = file.title ?: file.name.substringAfterLast('/'),
             style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
@@ -726,7 +795,11 @@ private fun FileRowCard(
           if (file.isStreamableOrReadable) {
             IconButton(onClick = onOpenOrPlay) {
               Icon(
-                imageVector = if (file.isPdf || file.isEpub) Icons.AutoMirrored.Filled.MenuBook else Icons.Default.PlayArrow,
+                imageVector = when {
+                  file.isPdf || file.isEpub -> Icons.AutoMirrored.Filled.MenuBook
+                  file.isImage -> Icons.Default.Image
+                  else -> Icons.Default.PlayArrow
+                },
                 contentDescription = "Open ${file.name}"
               )
             }

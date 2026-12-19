@@ -161,6 +161,11 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- Notification actions (Pause / Resume / Cancel) for downloads -->
+        <receiver
+            android:name=".download.DownloadActionReceiver"
+            android:exported="false" />
+
         <!-- Media3 Background Audio Playback Service -->
         <service
             android:name=".media.LibrixPlaybackService"
