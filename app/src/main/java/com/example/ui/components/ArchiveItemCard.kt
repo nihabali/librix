@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -47,6 +48,8 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -180,6 +183,15 @@ fun ArchiveItemCard(
             )
             Spacer(Modifier.height(6.dp))
             ItemBadgeRow(item)
+            if (hasAnyItemStats(item.downloads, item.favoritesCount, item.avgRating, item.reviewCount)) {
+              Spacer(Modifier.height(4.dp))
+              ItemStatsRow(
+                views = item.downloads,
+                favorites = item.favoritesCount,
+                avgRating = item.avgRating,
+                reviews = item.reviewCount
+              )
+            }
           }
           Column(horizontalAlignment = Alignment.End) {
             IconButton(
@@ -263,7 +275,16 @@ fun ArchiveItemCard(
               maxLines = 1,
               overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
+            if (hasAnyItemStats(item.downloads, item.favoritesCount, item.avgRating, item.reviewCount)) {
+              ItemStatsRow(
+                views = item.downloads,
+                favorites = item.favoritesCount,
+                avgRating = item.avgRating,
+                reviews = item.reviewCount
+              )
+              Spacer(Modifier.height(4.dp))
+            }
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
@@ -342,6 +363,79 @@ private fun ItemBadgeRow(item: ArchiveItem, modifier: Modifier = Modifier) {
         maxLines = 1,
         softWrap = false
       )
+    }
+  }
+}
+
+fun hasAnyItemStats(
+  views: Long,
+  favorites: Long,
+  avgRating: Float?,
+  reviews: Int
+): Boolean = views > 0L || favorites > 0L || (avgRating != null && avgRating > 0f) || reviews > 0
+
+@Composable
+fun ItemStatsRow(
+  views: Long,
+  favorites: Long,
+  avgRating: Float?,
+  reviews: Int,
+  modifier: Modifier = Modifier
+) {
+  val iconTint = MaterialTheme.colorScheme.onSurfaceVariant
+  val textStyle = MaterialTheme.typography.labelSmall
+  Row(
+    modifier = modifier,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    if (views > 0L) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Icon(Icons.Default.Visibility, contentDescription = "Views", tint = iconTint, modifier = Modifier.size(12.dp))
+        Text(
+          text = FormatUtils.formatCompactCount(views),
+          style = textStyle,
+          color = iconTint,
+          maxLines = 1,
+          softWrap = false
+        )
+      }
+    }
+    if (favorites > 0L) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Icon(Icons.Default.Favorite, contentDescription = "Favorites", tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f), modifier = Modifier.size(11.dp))
+        Text(
+          text = FormatUtils.formatCompactCount(favorites),
+          style = textStyle,
+          color = iconTint,
+          maxLines = 1,
+          softWrap = false
+        )
+      }
+    }
+    if (avgRating != null && avgRating > 0f) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Icon(Icons.Default.Star, contentDescription = "Rating", tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(12.dp))
+        Text(
+          text = String.format(java.util.Locale.US, "%.1f", avgRating),
+          style = textStyle,
+          color = iconTint,
+          maxLines = 1,
+          softWrap = false
+        )
+      }
+    }
+    if (reviews > 0) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Icon(Icons.Default.ChatBubbleOutline, contentDescription = "Reviews", tint = iconTint, modifier = Modifier.size(11.dp))
+        Text(
+          text = FormatUtils.formatCompactCount(reviews.toLong()),
+          style = textStyle,
+          color = iconTint,
+          maxLines = 1,
+          softWrap = false
+        )
+      }
     }
   }
 }

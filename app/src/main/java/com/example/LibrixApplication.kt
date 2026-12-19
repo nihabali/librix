@@ -8,6 +8,8 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.di.AppContainer
+import com.example.domain.model.DnsProvider
+import com.example.network.DnsConfig
 import com.example.network.NetworkModule
 import com.example.network.ProxyConfig
 import kotlinx.coroutines.CoroutineScope
@@ -27,10 +29,15 @@ class LibrixApplication : Application(), ImageLoaderFactory {
     super.onCreate()
     val cachePrefs = getSharedPreferences(CACHE_PREFS_NAME, Context.MODE_PRIVATE)
     val initialHttpMb = cachePrefs.getInt(KEY_HTTP_CACHE_MB, 32).coerceIn(8, 256)
-    NetworkModule.init(this, httpCacheLimitMb = initialHttpMb)
+    val initialDns = DnsConfig(
+      provider = DnsProvider.fromId(cachePrefs.getString(KEY_DNS_PROVIDER, DnsProvider.CLOUDFLARE.id).orEmpty()),
+      preferIpv4 = cachePrefs.getBoolean(KEY_PREFER_IPV4, true),
+      fastCacheMode = cachePrefs.getBoolean(KEY_FAST_CACHE_MODE, true)
+    )
+    NetworkModule.init(this, dnsConfig = initialDns, httpCacheLimitMb = initialHttpMb)
     container = AppContainer(this)
 
-    // Keep OkHttp / Coil / Downloader proxy & cache limits in sync reactively
+    // Keep OkHttp / Coil / Downloader proxy, DNS, and cache limits in sync reactively
     appScope.launch {
       container.settingsDataStore.preferences
         .map { p ->
@@ -45,6 +52,25 @@ class LibrixApplication : Application(), ImageLoaderFactory {
         .distinctUntilChanged()
         .collect { proxy ->
           NetworkModule.applyProxy(proxy)
+        }
+    }
+    appScope.launch {
+      container.settingsDataStore.preferences
+        .map { p ->
+          DnsConfig(
+            provider = p.dnsProvider,
+            preferIpv4 = p.preferIpv4,
+            fastCacheMode = p.fastCacheMode
+          )
+        }
+        .distinctUntilChanged()
+        .collect { dns ->
+          cachePrefs.edit()
+            .putString(KEY_DNS_PROVIDER, dns.provider.id)
+            .putBoolean(KEY_PREFER_IPV4, dns.preferIpv4)
+            .putBoolean(KEY_FAST_CACHE_MODE, dns.fastCacheMode)
+            .apply()
+          NetworkModule.applyNetworkConfig(dns)
         }
     }
     appScope.launch {
@@ -104,5 +130,8 @@ class LibrixApplication : Application(), ImageLoaderFactory {
     const val CACHE_PREFS_NAME = "librix_cache_limits"
     const val KEY_IMAGE_CACHE_MB = "image_cache_limit_mb"
     const val KEY_HTTP_CACHE_MB = "http_cache_limit_mb"
+    const val KEY_DNS_PROVIDER = "dns_provider"
+    const val KEY_PREFER_IPV4 = "prefer_ipv4"
+    const val KEY_FAST_CACHE_MODE = "fast_cache_mode"
   }
 }

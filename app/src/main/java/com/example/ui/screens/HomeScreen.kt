@@ -585,13 +585,22 @@ private fun TopCollectionGridCard(
           maxLines = 2,
           overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(2.dp))
-        Text(
-          text = if (item.downloads > 0L) "${formatCompactDownloads(item.downloads)} views" else "Collection",
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.primary,
-          maxLines = 1
-        )
+        Spacer(Modifier.height(4.dp))
+        if (com.example.ui.components.hasAnyItemStats(item.downloads, item.favoritesCount, item.avgRating, item.reviewCount)) {
+          com.example.ui.components.ItemStatsRow(
+            views = item.downloads,
+            favorites = item.favoritesCount,
+            avgRating = item.avgRating,
+            reviews = item.reviewCount
+          )
+        } else {
+          Text(
+            text = "Collection",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+            maxLines = 1
+          )
+        }
       }
     }
   }
@@ -633,23 +642,25 @@ private fun TopCollectionListRow(
           maxLines = 2,
           overflow = TextOverflow.Ellipsis
         )
-        Text(
-          text = if (item.downloads > 0L) "${formatCompactDownloads(item.downloads)} items / views" else item.identifier,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
+        Spacer(Modifier.height(4.dp))
+        if (com.example.ui.components.hasAnyItemStats(item.downloads, item.favoritesCount, item.avgRating, item.reviewCount)) {
+          com.example.ui.components.ItemStatsRow(
+            views = item.downloads,
+            favorites = item.favoritesCount,
+            avgRating = item.avgRating,
+            reviews = item.reviewCount
+          )
+        } else {
+          Text(
+            text = item.identifier,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
       }
     }
-  }
-}
-
-private fun formatCompactDownloads(count: Long): String {
-  return when {
-    count >= 1_000_000L -> String.format(java.util.Locale.US, "%.1fM", count / 1_000_000.0)
-    count >= 1_000L -> String.format(java.util.Locale.US, "%.1fK", count / 1_000.0)
-    else -> count.toString()
   }
 }
 

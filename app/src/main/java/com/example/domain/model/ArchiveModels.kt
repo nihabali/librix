@@ -91,7 +91,19 @@ data class ArchiveItem(
   val subjects: List<String>,
   val language: String,
   val thumbnailUrl: String,
-  val isRestricted: Boolean = false
+  val isRestricted: Boolean = false,
+  val favoritesCount: Long = 0L,
+  val avgRating: Float? = null,
+  val reviewCount: Int = 0
+)
+
+@Immutable
+data class ArchiveReview(
+  val title: String,
+  val body: String,
+  val reviewer: String,
+  val date: String,
+  val stars: Int
 )
 
 @Immutable
@@ -163,5 +175,9 @@ data class ItemMetadata(
   val files: List<ArchiveFile>,
   val isRestricted: Boolean,
   val isDark: Boolean,
-  val thumbnailUrl: String
+  val thumbnailUrl: String,
+  val favoritesCount: Long? = null,
+  val avgRating: Float? = null,
+  val reviewCount: Int = 0,
+  val reviews: List<ArchiveReview> = emptyList()
 )

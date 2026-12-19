@@ -89,6 +89,7 @@ import com.example.core.AppUpdateInfo
 import com.example.core.BackgroundPermissionsHelper
 import com.example.core.ExternalLinksConfig
 import com.example.domain.model.ColorPalettePreset
+import com.example.domain.model.DnsProvider
 import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReadingFontFamily
 import com.example.domain.model.ThemeMode
@@ -335,11 +336,48 @@ fun SettingsScreen(
         }
       }
 
-      // C. Network & Proxy (HTTP/HTTPS & SOCKS5)
+      // C. Network, Smart DNS (DoH) & Proxy
       item {
         SettingsSectionCard(title = "Network & Proxy") {
+          Text("Smart DNS (DNS-over-HTTPS)", style = MaterialTheme.typography.labelLarge)
           Text(
-            "Use a proxy if your ISP restricts or slows down Internet Archive.",
+            "Bypasses slow or throttled ISP DNS so Internet Archive loads smoothly without needing a VPN.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(DnsProvider.entries, key = { it.id }) { provider ->
+              FilterChip(
+                selected = prefs.dnsProvider == provider,
+                onClick = { viewModel.setDnsProvider(provider) },
+                label = { Text(provider.label, maxLines = 1, softWrap = false) },
+                modifier = Modifier.testTag("dns_chip_${provider.id}")
+              )
+            }
+          }
+          Text(
+            text = "Active: ${prefs.dnsProvider.label} (${prefs.dnsProvider.subtitle}) • Falls back to System DNS automatically if blocked.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+          SettingSwitchRow(
+            title = "Prefer IPv4 Connections",
+            subtitle = "Avoids 2–5s stalls on broken or slow ISP IPv6 routes",
+            checked = prefs.preferIpv4,
+            onCheckedChange = { viewModel.setPreferIpv4(it) },
+            switchTestTag = "prefer_ipv4_switch"
+          )
+          SettingSwitchRow(
+            title = "Fast Response Cache",
+            subtitle = "Serves cached Archive feeds smoothly & falls back on flaky networks",
+            checked = prefs.fastCacheMode,
+            onCheckedChange = { viewModel.setFastCacheMode(it) },
+            switchTestTag = "fast_cache_mode_switch"
+          )
+          HorizontalDivider()
+          Text("Custom Proxy (Optional)", style = MaterialTheme.typography.labelLarge)
+          Text(
+            "Use a proxy only if your ISP directly blocks Internet Archive traffic.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )

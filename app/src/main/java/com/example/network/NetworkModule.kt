@@ -3,11 +3,13 @@ package com.example.network
 import android.content.Context
 import com.example.domain.model.ProxyMode
 import java.io.File
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import okhttp3.Authenticator
 import okhttp3.Cache
+import okhttp3.CacheControl
 import okhttp3.ConnectionPool
 import okhttp3.Credentials
 import okhttp3.Dispatcher
@@ -39,13 +41,20 @@ object NetworkModule {
   private var currentProxy: ProxyConfig = ProxyConfig()
 
   @Volatile
-  private var apiClientInstance: OkHttpClient = buildApiClient(ProxyConfig(), null)
+  private var currentDnsConfig: DnsConfig = DnsConfig()
+
+  private val smartDnsResolver = SmartDnsResolver(DnsConfig())
+
+  private val sharedConnectionPool = ConnectionPool(12, 5, TimeUnit.MINUTES)
+
+  @Volatile
+  private var apiClientInstance: OkHttpClient = buildApiClient(ProxyConfig(), DnsConfig(), null)
 
   @Volatile
   private var downloadClientInstance: OkHttpClient = buildDownloadClient(ProxyConfig())
 
   @Volatile
-  private var imageClientInstance: OkHttpClient = buildImageClient(ProxyConfig(), null)
+  private var imageClientInstance: OkHttpClient = buildImageClient(ProxyConfig(), DnsConfig(), null)
 
   @Volatile
   private var currentHttpCacheLimitMb: Int = 32
@@ -59,7 +68,12 @@ object NetworkModule {
   val imageOkHttpClient: OkHttpClient
     get() = imageClientInstance
 
-  fun init(context: Context, proxy: ProxyConfig = ProxyConfig(), httpCacheLimitMb: Int = 32) {
+  fun init(
+    context: Context,
+    proxy: ProxyConfig = ProxyConfig(),
+    dnsConfig: DnsConfig = DnsConfig(),
+    httpCacheLimitMb: Int = 32
+  ) {
     val dir = File(context.applicationContext.cacheDir, "http_cache")
     if (!dir.exists()) dir.mkdirs()
     cacheDir = dir
@@ -67,7 +81,9 @@ object NetworkModule {
     if (httpCache == null) {
       httpCache = Cache(dir, currentHttpCacheLimitMb.toLong() * 1024L * 1024L)
     }
-    applyProxy(proxy, forceRebuild = false)
+    currentDnsConfig = dnsConfig
+    smartDnsResolver.updateConfig(dnsConfig)
+    applyProxy(proxy, forceRebuild = true)
   }
 
   fun updateCacheLimitMb(context: Context, limitMb: Int) {
@@ -80,7 +96,7 @@ object NetworkModule {
     }
     runCatching { httpCache?.close() }
     httpCache = Cache(dir, clamped.toLong() * 1024L * 1024L)
-    applyProxy(currentProxy, forceRebuild = true)
+    rebuildClients()
   }
 
   fun getHttpCacheSizeBytes(context: Context): Long {
@@ -99,12 +115,102 @@ object NetworkModule {
     return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
   }
 
+  fun applyNetworkConfig(dnsConfig: DnsConfig, forceRebuild: Boolean = false) {
+    if (!forceRebuild && dnsConfig == currentDnsConfig) return
+    currentDnsConfig = dnsConfig
+    smartDnsResolver.updateConfig(dnsConfig)
+    rebuildClients()
+  }
+
   fun applyProxy(proxy: ProxyConfig, forceRebuild: Boolean = false) {
     if (!forceRebuild && proxy == currentProxy && httpCache != null) return
     currentProxy = proxy
-    apiClientInstance = buildApiClient(proxy, httpCache)
-    downloadClientInstance = buildDownloadClient(proxy)
-    imageClientInstance = buildImageClient(proxy, httpCache)
+    rebuildClients()
+  }
+
+  private fun rebuildClients() {
+    apiClientInstance = buildApiClient(currentProxy, currentDnsConfig, httpCache)
+    downloadClientInstance = buildDownloadClient(currentProxy)
+    imageClientInstance = buildImageClient(currentProxy, currentDnsConfig, httpCache)
+  }
+
+  private fun isCacheableArchiveGet(method: String, host: String, encodedPath: String): Boolean {
+    if (!method.equals("GET", ignoreCase = true)) return false
+    if (!host.equals("archive.org", ignoreCase = true)) return false
+    return encodedPath.startsWith("/advancedsearch.php") || encodedPath.startsWith("/metadata/")
+  }
+
+  private class FastCacheFallbackInterceptor(
+    private val enabledProvider: () -> Boolean
+  ) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+      val request = chain.request()
+      val url = request.url
+      val cacheable = enabledProvider() && isCacheableArchiveGet(request.method, url.host, url.encodedPath)
+      if (!cacheable) return chain.proceed(request)
+
+      return try {
+        val response = chain.proceed(request)
+        if (response.isSuccessful || response.code !in 500..504) {
+          response
+        } else {
+          val staleReq = request.newBuilder()
+            .cacheControl(
+              CacheControl.Builder()
+                .onlyIfCached()
+                .maxStale(1, TimeUnit.DAYS)
+                .build()
+            )
+            .build()
+          val cached = runCatching { chain.proceed(staleReq) }.getOrNull()
+          if (cached != null && cached.isSuccessful) {
+            response.close()
+            cached
+          } else {
+            cached?.close()
+            response
+          }
+        }
+      } catch (e: IOException) {
+        val staleReq = request.newBuilder()
+          .cacheControl(
+            CacheControl.Builder()
+              .onlyIfCached()
+              .maxStale(1, TimeUnit.DAYS)
+              .build()
+          )
+          .build()
+        val cached = runCatching { chain.proceed(staleReq) }.getOrNull()
+        if (cached != null && cached.isSuccessful) {
+          cached
+        } else {
+          cached?.close()
+          throw e
+        }
+      }
+    }
+  }
+
+  private class FastCacheNetworkInterceptor(
+    private val enabledProvider: () -> Boolean
+  ) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+      val request = chain.request()
+      val response = chain.proceed(request)
+      val url = request.url
+      if (enabledProvider() && response.isSuccessful && isCacheableArchiveGet(request.method, url.host, url.encodedPath)) {
+        val cc = response.header("Cache-Control").orEmpty()
+        val maxAgeMatch = Regex("max-age=(\\d+)", RegexOption.IGNORE_CASE).find(cc)
+        val existingMaxAge = maxAgeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+        if (existingMaxAge < 180) {
+          return response.newBuilder()
+            .removeHeader("Pragma")
+            .header("Cache-Control", "public, max-age=180")
+            .build()
+        }
+      }
+      return response
+    }
   }
 
   private class ArchiveRateLimitInterceptor : Interceptor {
@@ -152,40 +258,58 @@ object NetworkModule {
     return this
   }
 
-  private fun buildSharedDispatcher(): Dispatcher = Dispatcher().apply {
-    maxRequests = 32
-    maxRequestsPerHost = 12
+  private fun buildApiDispatcher(): Dispatcher = Dispatcher().apply {
+    maxRequests = 40
+    maxRequestsPerHost = 16
   }
 
-  private fun buildApiClient(proxyConfig: ProxyConfig, cache: Cache?): OkHttpClient {
+  private fun buildApiClient(
+    proxyConfig: ProxyConfig,
+    dnsConfig: DnsConfig,
+    cache: Cache?
+  ): OkHttpClient {
     return OkHttpClient.Builder()
-      .dispatcher(buildSharedDispatcher())
-      .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
-      .connectTimeout(15, TimeUnit.SECONDS)
-      .readTimeout(28, TimeUnit.SECONDS)
+      .dispatcher(buildApiDispatcher())
+      .connectionPool(sharedConnectionPool)
+      .connectTimeout(12, TimeUnit.SECONDS)
+      .readTimeout(24, TimeUnit.SECONDS)
       .writeTimeout(20, TimeUnit.SECONDS)
+      .pingInterval(20, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .retryOnConnectionFailure(true)
-      .apply { if (cache != null) cache(cache) }
+      .apply {
+        if (proxyConfig.mode == ProxyMode.NONE) dns(smartDnsResolver)
+        if (cache != null) cache(cache)
+      }
       .applyProxyConfig(proxyConfig)
+      .addInterceptor(FastCacheFallbackInterceptor { currentDnsConfig.fastCacheMode })
       .addInterceptor(ArchiveRateLimitInterceptor())
+      .addNetworkInterceptor(FastCacheNetworkInterceptor { currentDnsConfig.fastCacheMode })
       .build()
   }
 
-  private fun buildImageClient(proxyConfig: ProxyConfig, cache: Cache?): OkHttpClient {
+  private fun buildImageClient(
+    proxyConfig: ProxyConfig,
+    dnsConfig: DnsConfig,
+    cache: Cache?
+  ): OkHttpClient {
     return OkHttpClient.Builder()
       .dispatcher(Dispatcher().apply {
-        maxRequests = 32
-        maxRequestsPerHost = 12
+        maxRequests = 40
+        maxRequestsPerHost = 16
       })
-      .connectionPool(ConnectionPool(10, 5, TimeUnit.MINUTES))
-      .connectTimeout(12, TimeUnit.SECONDS)
-      .readTimeout(20, TimeUnit.SECONDS)
+      .connectionPool(sharedConnectionPool)
+      .connectTimeout(10, TimeUnit.SECONDS)
+      .readTimeout(18, TimeUnit.SECONDS)
+      .pingInterval(20, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .retryOnConnectionFailure(true)
-      .apply { if (cache != null) cache(cache) }
+      .apply {
+        if (proxyConfig.mode == ProxyMode.NONE) dns(smartDnsResolver)
+        if (cache != null) cache(cache)
+      }
       .applyProxyConfig(proxyConfig)
       .addInterceptor { chain ->
         val req = chain.request().newBuilder()
@@ -203,11 +327,15 @@ object NetworkModule {
         maxRequestsPerHost = 12
       })
       .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
-      .connectTimeout(25, TimeUnit.SECONDS)
+      .connectTimeout(20, TimeUnit.SECONDS)
       .readTimeout(90, TimeUnit.SECONDS)
+      .pingInterval(20, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .retryOnConnectionFailure(true)
+      .apply {
+        if (proxyConfig.mode == ProxyMode.NONE) dns(smartDnsResolver)
+      }
       .applyProxyConfig(proxyConfig)
       .addInterceptor { chain ->
         val req = chain.request().newBuilder()
@@ -218,7 +346,7 @@ object NetworkModule {
       .build()
   }
 
-  // Dynamic Call.Factory ensures Retrofit always uses the latest proxy-configured client
+  // Dynamic Call.Factory ensures Retrofit always uses the latest DNS/proxy-configured client
   private val dynamicApiCallFactory = okhttp3.Call.Factory { request ->
     apiClientInstance.newCall(request)
   }

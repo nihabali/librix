@@ -108,6 +108,18 @@ enum class ProxyMode(val id: String, val label: String) {
   }
 }
 
+enum class DnsProvider(val id: String, val label: String, val subtitle: String) {
+  CLOUDFLARE("cloudflare", "Cloudflare", "1.1.1.1 DoH"),
+  GOOGLE("google", "Google", "8.8.8.8 DoH"),
+  QUAD9("quad9", "Quad9", "9.9.9.9 DoH"),
+  ADGUARD("adguard", "AdGuard", "94.140.14.14 DoH"),
+  SYSTEM("system", "System", "ISP default");
+
+  companion object {
+    fun fromId(id: String): DnsProvider = entries.firstOrNull { it.id == id } ?: CLOUDFLARE
+  }
+}
+
 enum class DownloadCategory(val id: String, val label: String, val folderName: String) {
   ALL("all", "All", ""),
   IMAGES("images", "Images", "Images"),
@@ -196,5 +208,8 @@ data class AppPreferences(
   val httpCacheLimitMb: Int = 32,
   val autoCheckUpdates: Boolean = false,
   val skippedUpdateTag: String = "",
-  val readerHighlightsJson: String = "{}"
+  val readerHighlightsJson: String = "{}",
+  val dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,
+  val preferIpv4: Boolean = true,
+  val fastCacheMode: Boolean = true
 )

@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CollectionsBookmark
@@ -39,7 +40,10 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -78,6 +82,7 @@ import com.example.core.AppResult
 import com.example.core.FormatUtils
 import com.example.database.DownloadTaskEntity
 import com.example.domain.model.ArchiveFile
+import com.example.domain.model.ArchiveReview
 import com.example.domain.model.DownloadState
 import com.example.domain.model.ItemMetadata
 import com.example.ui.components.ArchiveThumbnail
@@ -112,6 +117,7 @@ fun ItemDetailsScreen(
   var showReadPicker by remember { mutableStateOf(false) }
   var previewImageFile by remember { mutableStateOf<ArchiveFile?>(null) }
   var filesExpanded by remember { mutableStateOf(false) }
+  var reviewsExpanded by remember { mutableStateOf(false) }
   var fileQuery by remember { mutableStateOf("") }
   var pendingDownloadFile by remember { mutableStateOf<ArchiveFile?>(null) }
 
@@ -241,14 +247,19 @@ fun ItemDetailsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                   )
                 }
-                if (meta.downloads != null) {
-                  Text(
-                    text = "${meta.downloads} views",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                  )
-                }
               }
+            }
+          }
+
+          // Stats Strip (Views, Favorites, Rating, Reviews)
+          if (meta.downloads != null || meta.favoritesCount != null || meta.avgRating != null || meta.reviewCount > 0) {
+            item {
+              ItemStatsStripCard(
+                views = meta.downloads,
+                favorites = meta.favoritesCount,
+                avgRating = meta.avgRating,
+                reviewCount = meta.reviewCount
+              )
             }
           }
 
@@ -484,6 +495,88 @@ fun ItemDetailsScreen(
                   meta.subjects.take(20).forEach { subj ->
                     AssistChip(onClick = {}, label = { Text(subj) })
                   }
+                }
+              }
+            }
+          }
+
+          // Community Reviews & Comments
+          item {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.ChatBubbleOutline,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp)
+                )
+                Text(
+                  text = "Reviews & Comments (${maxOf(meta.reviewCount, meta.reviews.size)})",
+                  style = MaterialTheme.typography.titleMedium
+                )
+              }
+              if (meta.avgRating != null && meta.avgRating > 0f) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.Star,
+                    contentDescription = "Average rating",
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(16.dp)
+                  )
+                  Text(
+                    text = String.format(java.util.Locale.US, "%.1f / 5", meta.avgRating),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                }
+              }
+            }
+          }
+
+          if (meta.reviews.isEmpty()) {
+            item {
+              Text(
+                text = "No community reviews yet on Internet Archive.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+          } else {
+            val visibleReviews = if (reviewsExpanded) meta.reviews else meta.reviews.take(5)
+            items(
+              items = visibleReviews,
+              key = { r -> "rev_${r.reviewer}_${r.date}_${r.title.hashCode()}_${r.body.hashCode()}" }
+            ) { review ->
+              ReviewCard(review = review)
+            }
+            if (meta.reviews.size > 5) {
+              item {
+                OutlinedButton(
+                  onClick = { reviewsExpanded = !reviewsExpanded },
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("details_toggle_reviews_btn")
+                ) {
+                  Icon(
+                    imageVector = if (reviewsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                  )
+                  Spacer(Modifier.width(6.dp))
+                  Text(
+                    if (reviewsExpanded) "Show fewer reviews"
+                    else "View all ${meta.reviews.size} reviews"
+                  )
                 }
               }
             }
@@ -748,6 +841,151 @@ private fun MetaRow(label: String, value: String) {
     }
     Spacer(Modifier.height(4.dp))
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+  }
+}
+
+@Composable
+private fun ItemStatsStripCard(
+  views: Long?,
+  favorites: Long?,
+  avgRating: Float?,
+  reviewCount: Int
+) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    shape = RoundedCornerShape(14.dp),
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("details_stats_strip")
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp, vertical = 10.dp),
+      horizontalArrangement = Arrangement.SpaceEvenly,
+      verticalAlignment = Alignment.CenterVertically
+    ) {
+      StatBadge(
+        icon = Icons.Default.Visibility,
+        label = "Views",
+        value = if (views != null) FormatUtils.formatCompactCount(views) else "—",
+        tint = MaterialTheme.colorScheme.primary
+      )
+      StatBadge(
+        icon = Icons.Default.Favorite,
+        label = "Favorites",
+        value = if (favorites != null) FormatUtils.formatCompactCount(favorites) else "—",
+        tint = MaterialTheme.colorScheme.primary
+      )
+      StatBadge(
+        icon = Icons.Default.Star,
+        label = "Rating",
+        value = if (avgRating != null && avgRating > 0f) String.format(java.util.Locale.US, "%.1f", avgRating) else "—",
+        tint = MaterialTheme.colorScheme.tertiary
+      )
+      StatBadge(
+        icon = Icons.Default.ChatBubbleOutline,
+        label = "Reviews",
+        value = FormatUtils.formatCompactCount(reviewCount.toLong()),
+        tint = MaterialTheme.colorScheme.secondary
+      )
+    }
+  }
+}
+
+@Composable
+private fun StatBadge(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  label: String,
+  value: String,
+  tint: androidx.compose.ui.graphics.Color
+) {
+  Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+      Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(15.dp))
+      Text(
+        text = value,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1
+      )
+    }
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 1
+    )
+  }
+}
+
+@Composable
+private fun ReviewCard(review: ArchiveReview) {
+  Card(
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+    shape = RoundedCornerShape(12.dp),
+    modifier = Modifier.fillMaxWidth()
+  ) {
+    Column(
+      modifier = Modifier.padding(12.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+      ) {
+        Text(
+          text = review.reviewer,
+          style = MaterialTheme.typography.labelLarge,
+          fontWeight = FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.weight(1f)
+        )
+        if (review.date.isNotBlank()) {
+          Spacer(Modifier.width(8.dp))
+          Text(
+            text = review.date,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+          )
+        }
+      }
+      if (review.stars > 0) {
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(1.dp),
+          verticalAlignment = Alignment.CenterVertically
+        ) {
+          for (s in 1..5) {
+            Icon(
+              imageVector = if (s <= review.stars) Icons.Default.Star else Icons.Default.StarOutline,
+              contentDescription = null,
+              tint = if (s <= review.stars) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outlineVariant,
+              modifier = Modifier.size(14.dp)
+            )
+          }
+        }
+      }
+      if (review.title.isNotBlank()) {
+        Text(
+          text = review.title,
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold
+        )
+      }
+      if (review.body.isNotBlank()) {
+        Text(
+          text = review.body,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurface
+        )
+      }
+    }
   }
 }
 

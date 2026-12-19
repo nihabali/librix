@@ -8,11 +8,13 @@ import com.example.core.AppIconVariant
 import com.example.core.FormatUtils
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.ColorPalettePreset
+import com.example.domain.model.DnsProvider
 import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReaderTheme
 import com.example.domain.model.ReadingFontFamily
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ViewMode
+import com.example.network.DnsConfig
 import com.example.network.NetworkModule
 import com.example.network.ProxyConfig
 import com.example.repository.LibraryRepository
@@ -139,6 +141,37 @@ class SettingsViewModel(
   }
   fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setAutoCheckUpdates(enabled) }
   fun setSkippedUpdateTag(tag: String) = viewModelScope.launch { settingsDataStore.setSkippedUpdateTag(tag) }
+
+  fun setDnsProvider(provider: DnsProvider) {
+    viewModelScope.launch {
+      settingsDataStore.setDnsProvider(provider)
+      val cur = preferences.value
+      NetworkModule.applyNetworkConfig(
+        DnsConfig(provider = provider, preferIpv4 = cur.preferIpv4, fastCacheMode = cur.fastCacheMode)
+      )
+      _feedback.value = "DNS switched to ${provider.label} (${provider.subtitle})."
+    }
+  }
+
+  fun setPreferIpv4(enabled: Boolean) {
+    viewModelScope.launch {
+      settingsDataStore.setPreferIpv4(enabled)
+      val cur = preferences.value
+      NetworkModule.applyNetworkConfig(
+        DnsConfig(provider = cur.dnsProvider, preferIpv4 = enabled, fastCacheMode = cur.fastCacheMode)
+      )
+    }
+  }
+
+  fun setFastCacheMode(enabled: Boolean) {
+    viewModelScope.launch {
+      settingsDataStore.setFastCacheMode(enabled)
+      val cur = preferences.value
+      NetworkModule.applyNetworkConfig(
+        DnsConfig(provider = cur.dnsProvider, preferIpv4 = cur.preferIpv4, fastCacheMode = enabled)
+      )
+    }
+  }
 
   fun saveProxySettings(
     mode: ProxyMode,

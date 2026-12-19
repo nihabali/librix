@@ -90,6 +90,22 @@ object FormatUtils {
   fun detailsUrlFor(identifier: String): String =
     "https://archive.org/details/$identifier"
 
+  fun formatCompactCount(count: Long): String {
+    return when {
+      count >= 1_000_000L -> String.format(Locale.US, "%.1fM", count / 1_000_000.0)
+      count >= 1_000L -> String.format(Locale.US, "%.1fK", count / 1_000.0)
+      else -> count.toString()
+    }
+  }
+
+  fun formatReviewDate(raw: String): String {
+    val clean = raw.trim()
+    if (clean.length >= 10 && clean[4] == '-' && clean[7] == '-') {
+      return clean.substring(0, 10)
+    }
+    return clean.take(16)
+  }
+
   fun downloadUrlFor(identifier: String, fileName: String): String {
     val encodedPath = fileName.split("/").joinToString("/") { segment ->
       java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")

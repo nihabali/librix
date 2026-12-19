@@ -3,6 +3,7 @@ package com.example.network
 import com.example.core.FormatUtils
 import com.example.domain.model.ArchiveFile
 import com.example.domain.model.ArchiveItem
+import com.example.domain.model.ArchiveReview
 import com.example.domain.model.ItemMetadata
 import com.example.domain.model.WaybackAvailability
 import com.example.domain.model.WaybackSnapshot
@@ -49,6 +50,9 @@ object ArchiveResponseParser {
         val date = doc.optFirstString("date").ifBlank { doc.optFirstString("year") }
         val description = stripHtmlTags(doc.optStringList("description").joinToString("\n"))
         val downloads = doc.optLong("downloads", 0L)
+        val favoritesCount = doc.optLong("num_favorites", doc.optLong("favorites", 0L)).coerceAtLeast(0L)
+        val avgRating = parseOptionalRating(doc, "avg_rating")
+        val reviewCount = doc.optInt("num_reviews", 0).coerceAtLeast(0)
         val formats = doc.optStringList("format")
         val primaryFormat = pickPrimaryDisplayFormat(formats, mediaType)
         val subjects = doc.optStringList("subject")
@@ -68,7 +72,10 @@ object ArchiveResponseParser {
             subjects = subjects,
             language = language,
             thumbnailUrl = FormatUtils.thumbnailUrlFor(identifier),
-            isRestricted = isRestricted
+            isRestricted = isRestricted,
+            favoritesCount = favoritesCount,
+            avgRating = avgRating,
+            reviewCount = reviewCount
           )
         )
       }
@@ -100,6 +107,41 @@ object ArchiveResponseParser {
     val rights = meta.optStringList("rights").joinToString("; ").takeIf { it.isNotBlank() }
     val itemSize = root.optLong("item_size", -1L).takeIf { it > 0L }
     val downloads = meta.optLong("downloads", -1L).takeIf { it >= 0L }
+    val favoritesCount = when {
+      meta.has("num_favorites") -> meta.optLong("num_favorites", -1L).takeIf { it >= 0L }
+      root.has("num_favorites") -> root.optLong("num_favorites", -1L).takeIf { it >= 0L }
+      else -> null
+    }
+    val reviewsJson = root.optJSONArray("reviews") ?: JSONArray()
+    val reviews = buildList {
+      for (i in 0 until reviewsJson.length()) {
+        val r = reviewsJson.optJSONObject(i) ?: continue
+        val reviewTitle = stripHtmlTags(r.optString("reviewtitle"))
+        val reviewBody = stripHtmlTags(r.optString("reviewbody"))
+        val reviewer = r.optString("reviewer").trim().ifBlank { "Anonymous" }
+        val reviewDate = FormatUtils.formatReviewDate(r.optString("reviewdate"))
+        val stars = r.optString("stars").toIntOrNull() ?: r.optInt("stars", 0)
+        if (reviewTitle.isNotBlank() || reviewBody.isNotBlank() || stars > 0) {
+          add(
+            ArchiveReview(
+              title = reviewTitle,
+              body = reviewBody,
+              reviewer = reviewer,
+              date = reviewDate,
+              stars = stars.coerceIn(0, 5)
+            )
+          )
+        }
+      }
+    }.sortedByDescending { it.date }
+
+    val parsedAvgRating = parseOptionalRating(meta, "avg_rating")
+      ?: parseOptionalRating(root, "avg_rating")
+      ?: reviews.map { it.stars }.filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()?.toFloat()
+    val parsedReviewCount = maxOf(
+      meta.optInt("num_reviews", 0).coerceAtLeast(0),
+      reviews.size
+    )
 
     val filesJson = root.optJSONArray("files") ?: JSONArray()
     val files = buildList {
@@ -159,7 +201,11 @@ object ArchiveResponseParser {
       files = files,
       isRestricted = restrictedFlag,
       isDark = isDark,
-      thumbnailUrl = FormatUtils.thumbnailUrlFor(identifier)
+      thumbnailUrl = FormatUtils.thumbnailUrlFor(identifier),
+      favoritesCount = favoritesCount,
+      avgRating = parsedAvgRating,
+      reviewCount = parsedReviewCount,
+      reviews = reviews
     )
   }
 
@@ -264,6 +310,17 @@ object ArchiveResponseParser {
 
   private fun JSONObject.optFirstString(key: String): String {
     return optStringList(key).firstOrNull().orEmpty()
+  }
+
+  private fun parseOptionalRating(obj: JSONObject, key: String): Float? {
+    if (!obj.has(key) || obj.isNull(key)) return null
+    val raw = obj.opt(key)
+    val value = when (raw) {
+      is Number -> raw.toFloat()
+      is String -> raw.trim().toFloatOrNull()
+      else -> null
+    } ?: return null
+    return value.takeIf { it > 0f && it <= 5f }
   }
 
   private fun pickPrimaryDisplayFormat(formats: List<String>, mediaType: String): String {

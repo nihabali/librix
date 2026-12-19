@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.ColorPalettePreset
+import com.example.domain.model.DnsProvider
 import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReaderTheme
 import com.example.domain.model.ReadingFontFamily
@@ -75,6 +76,9 @@ class SettingsDataStore(private val context: Context) {
     val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
     val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
     val READER_HIGHLIGHTS_JSON = stringPreferencesKey("reader_highlights_json")
+    val DNS_PROVIDER = stringPreferencesKey("dns_provider")
+    val PREFER_IPV4 = booleanPreferencesKey("prefer_ipv4")
+    val FAST_CACHE_MODE = booleanPreferencesKey("fast_cache_mode")
   }
 
   val preferences: Flow<AppPreferences> = context.librixDataStore.data.map { p ->
@@ -127,7 +131,10 @@ class SettingsDataStore(private val context: Context) {
       httpCacheLimitMb = (p[Keys.HTTP_CACHE_LIMIT_MB] ?: 32).coerceIn(8, 256),
       autoCheckUpdates = p[Keys.AUTO_CHECK_UPDATES] ?: false,
       skippedUpdateTag = p[Keys.SKIPPED_UPDATE_TAG] ?: "",
-      readerHighlightsJson = p[Keys.READER_HIGHLIGHTS_JSON] ?: "{}"
+      readerHighlightsJson = p[Keys.READER_HIGHLIGHTS_JSON] ?: "{}",
+      dnsProvider = DnsProvider.fromId(p[Keys.DNS_PROVIDER] ?: DnsProvider.CLOUDFLARE.id),
+      preferIpv4 = p[Keys.PREFER_IPV4] ?: true,
+      fastCacheMode = p[Keys.FAST_CACHE_MODE] ?: true
     )
   }
 
@@ -230,6 +237,9 @@ class SettingsDataStore(private val context: Context) {
   suspend fun setAutoCheckUpdates(enabled: Boolean) = edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
   suspend fun setSkippedUpdateTag(tag: String) = edit { it[Keys.SKIPPED_UPDATE_TAG] = tag }
   suspend fun setReaderHighlightsJson(json: String) = edit { it[Keys.READER_HIGHLIGHTS_JSON] = json }
+  suspend fun setDnsProvider(provider: DnsProvider) = edit { it[Keys.DNS_PROVIDER] = provider.id }
+  suspend fun setPreferIpv4(enabled: Boolean) = edit { it[Keys.PREFER_IPV4] = enabled }
+  suspend fun setFastCacheMode(enabled: Boolean) = edit { it[Keys.FAST_CACHE_MODE] = enabled }
 
   suspend fun restoreFromBackup(prefs: AppPreferences) {
     context.librixDataStore.edit { p ->
@@ -284,6 +294,9 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.HTTP_CACHE_LIMIT_MB] = prefs.httpCacheLimitMb
       p[Keys.AUTO_CHECK_UPDATES] = prefs.autoCheckUpdates
       p[Keys.READER_HIGHLIGHTS_JSON] = prefs.readerHighlightsJson
+      p[Keys.DNS_PROVIDER] = prefs.dnsProvider.id
+      p[Keys.PREFER_IPV4] = prefs.preferIpv4
+      p[Keys.FAST_CACHE_MODE] = prefs.fastCacheMode
     }
   }
 
