@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.authentication.KeystoreCrypto
 import com.example.domain.model.AppPreferences
 import com.example.domain.model.ColorPalettePreset
 import com.example.domain.model.DnsProvider
@@ -122,7 +123,7 @@ class SettingsDataStore(private val context: Context) {
       proxyHost = p[Keys.PROXY_HOST] ?: "",
       proxyPort = (p[Keys.PROXY_PORT] ?: 8080).coerceIn(1, 65535),
       proxyUsername = p[Keys.PROXY_USERNAME] ?: "",
-      proxyPassword = p[Keys.PROXY_PASSWORD] ?: "",
+      proxyPassword = decryptProxyPassword(p[Keys.PROXY_PASSWORD] ?: ""),
       autoStartPromptShown = p[Keys.AUTO_START_PROMPT_SHOWN] ?: false,
       manualSyncEnabled = p[Keys.MANUAL_SYNC_ENABLED] ?: false,
       lastSyncTimestamp = p[Keys.LAST_SYNC_TIMESTAMP] ?: 0L,
@@ -227,7 +228,7 @@ class SettingsDataStore(private val context: Context) {
     it[Keys.PROXY_HOST] = host.trim()
     it[Keys.PROXY_PORT] = port.coerceIn(1, 65535)
     it[Keys.PROXY_USERNAME] = username.trim()
-    it[Keys.PROXY_PASSWORD] = password
+    it[Keys.PROXY_PASSWORD] = encryptProxyPassword(password)
   }
   suspend fun setAutoStartPromptShown(shown: Boolean) = edit { it[Keys.AUTO_START_PROMPT_SHOWN] = shown }
   suspend fun setManualSyncEnabled(enabled: Boolean) = edit { it[Keys.MANUAL_SYNC_ENABLED] = enabled }
@@ -291,7 +292,7 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.PROXY_HOST] = prefs.proxyHost
       p[Keys.PROXY_PORT] = prefs.proxyPort
       p[Keys.PROXY_USERNAME] = prefs.proxyUsername
-      p[Keys.PROXY_PASSWORD] = prefs.proxyPassword
+      p[Keys.PROXY_PASSWORD] = encryptProxyPassword(prefs.proxyPassword)
       p[Keys.DYNAMIC_ARTWORK_COLORS] = prefs.dynamicArtworkColors
       p[Keys.IMAGE_CACHE_LIMIT_MB] = prefs.imageCacheLimitMb
       p[Keys.HTTP_CACHE_LIMIT_MB] = prefs.httpCacheLimitMb
@@ -304,7 +305,42 @@ class SettingsDataStore(private val context: Context) {
     }
   }
 
+  /**
+   * Migrates any legacy plaintext PROXY_PASSWORD value in DataStore to Keystore-encrypted format.
+   */
+  suspend fun migrateLegacyProxyPassword() {
+    edit { p ->
+      val raw = p[Keys.PROXY_PASSWORD] ?: return@edit
+      if (raw.isNotBlank() && !raw.startsWith(ENCRYPTED_PREFIX)) {
+        val encrypted = encryptProxyPassword(raw)
+        if (encrypted.startsWith(ENCRYPTED_PREFIX)) {
+          p[Keys.PROXY_PASSWORD] = encrypted
+        }
+      }
+    }
+  }
+
+  private fun encryptProxyPassword(plaintext: String): String {
+    if (plaintext.isEmpty()) return ""
+    return runCatching { ENCRYPTED_PREFIX + KeystoreCrypto.encrypt(plaintext) }
+      .getOrDefault("")
+  }
+
+  private fun decryptProxyPassword(stored: String): String {
+    if (stored.isEmpty()) return ""
+    return if (stored.startsWith(ENCRYPTED_PREFIX)) {
+      KeystoreCrypto.decrypt(stored.removePrefix(ENCRYPTED_PREFIX)).orEmpty()
+    } else {
+      // Legacy plaintext value; migrated on app start by migrateLegacyProxyPassword()
+      stored
+    }
+  }
+
   private suspend fun edit(block: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
     context.librixDataStore.edit(block)
+  }
+
+  companion object {
+    private const val ENCRYPTED_PREFIX = "enc_v1:"
   }
 }

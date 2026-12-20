@@ -116,7 +116,8 @@ data class ArchiveFile(
   val track: String?,
   val lengthSeconds: Double?,
   val md5: String?,
-  val isPrivate: Boolean = false
+  val isPrivate: Boolean = false,
+  val sha1: String? = null
 ) {
   val isPdf: Boolean
     get() = name.endsWith(".pdf", ignoreCase = true) || format.contains("PDF", ignoreCase = true)

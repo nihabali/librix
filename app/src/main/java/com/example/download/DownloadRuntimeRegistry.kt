@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.update
  */
 data class DownloadLiveStats(
   val taskId: String,
+  val downloadedBytes: Long = 0L,
+  val totalBytes: Long = 0L,
   val activeThreads: Int = 1,
   val maxThreads: Int = 1,
   val supportsRange: Boolean = false,
@@ -21,6 +23,7 @@ data class DownloadLiveStats(
   val etaSeconds: Long = 0L,
   val destinationHint: String = "",
   val categoryLabel: String = "",
+  val statusMessage: String = "",
   val startedAtMs: Long = System.currentTimeMillis()
 )
 

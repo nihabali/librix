@@ -205,7 +205,11 @@ fun DownloadManagerScreen(
           contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          items(DownloadCategory.entries) { cat ->
+          items(
+            items = DownloadCategory.entries,
+            key = { it.name },
+            contentType = { "category_chip" }
+          ) { cat ->
             val count = if (cat == DownloadCategory.ALL) completed.size
             else completed.count { DownloadCategory.classify(it.fileName, it.format) == cat }
             if (cat == DownloadCategory.ALL || count > 0) {
@@ -237,7 +241,11 @@ fun DownloadManagerScreen(
           contentPadding = PaddingValues(16.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-          items(list, key = { it.id }) { task ->
+          items(
+            items = list,
+            key = { it.id },
+            contentType = { "download_task_card" }
+          ) { task ->
             DownloadTaskCard(
               task = task,
               liveStats = liveStatsMap[task.id],
@@ -320,8 +328,28 @@ fun DownloadTaskCard(
 ) {
   val state = DownloadState.fromId(task.state)
   val category = DownloadCategory.classify(task.fileName, task.format)
-  val rawProgress = if (task.totalBytes > 0L) {
-    (task.downloadedBytes.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
+  val effectiveTotal = if (state == DownloadState.DOWNLOADING && (liveStats?.totalBytes ?: 0L) > 0L) {
+    liveStats!!.totalBytes
+  } else {
+    task.totalBytes
+  }
+  val effectiveDownloaded = if (state == DownloadState.DOWNLOADING && liveStats != null && liveStats.downloadedBytes >= 0L) {
+    liveStats.downloadedBytes
+  } else {
+    task.downloadedBytes
+  }
+  val effectiveSpeed = if (state == DownloadState.DOWNLOADING && liveStats != null) {
+    liveStats.speedBytesPerSec
+  } else {
+    task.speedBytesPerSec
+  }
+  val effectiveEta = if (state == DownloadState.DOWNLOADING && liveStats != null) {
+    liveStats.etaSeconds
+  } else {
+    task.etaSeconds
+  }
+  val rawProgress = if (effectiveTotal > 0L) {
+    (effectiveDownloaded.toFloat() / effectiveTotal.toFloat()).coerceIn(0f, 1f)
   } else 0f
   val animatedProgress by animateFloatAsState(
     targetValue = rawProgress,
@@ -388,7 +416,11 @@ fun DownloadTaskCard(
               shape = RoundedCornerShape(99.dp)
             ) {
               Text(
-                text = if (state == DownloadState.DOWNLOADING && task.totalBytes > 0L) "$pct% • Downloading" else state.label,
+                text = if (state == DownloadState.DOWNLOADING && !liveStats?.statusMessage.isNullOrBlank()) {
+                  liveStats!!.statusMessage
+                } else if (state == DownloadState.DOWNLOADING && effectiveTotal > 0L) {
+                  "$pct% • Downloading"
+                } else state.label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Medium,
                 color = when (state) {
@@ -448,24 +480,24 @@ fun DownloadTaskCard(
           verticalArrangement = Arrangement.spacedBy(6.dp),
           modifier = Modifier.fillMaxWidth()
         ) {
-          val sizeLabel = if (task.totalBytes > 0L) {
-            "${FormatUtils.formatBytes(task.downloadedBytes)} / ${FormatUtils.formatBytes(task.totalBytes)}"
+          val sizeLabel = if (effectiveTotal > 0L) {
+            "${FormatUtils.formatBytes(effectiveDownloaded)} / ${FormatUtils.formatBytes(effectiveTotal)}"
           } else {
-            FormatUtils.formatBytes(task.downloadedBytes)
+            FormatUtils.formatBytes(effectiveDownloaded)
           }
           StatPill(icon = Icons.Default.DataUsage, text = sizeLabel)
 
-          if (state == DownloadState.DOWNLOADING && task.speedBytesPerSec > 0L) {
+          if (state == DownloadState.DOWNLOADING && effectiveSpeed > 0L) {
             StatPill(
               icon = Icons.Default.Speed,
-              text = FormatUtils.formatSpeed(task.speedBytesPerSec),
+              text = FormatUtils.formatSpeed(effectiveSpeed),
               highlighted = true
             )
           }
-          if (state == DownloadState.DOWNLOADING && task.etaSeconds > 0L) {
+          if (state == DownloadState.DOWNLOADING && effectiveEta > 0L) {
             StatPill(
               icon = Icons.Default.Schedule,
-              text = FormatUtils.formatEta(task.etaSeconds)
+              text = FormatUtils.formatEta(effectiveEta)
             )
           }
           val threads = liveStats?.activeThreads ?: if (state == DownloadState.DOWNLOADING) 1 else 0
@@ -487,7 +519,7 @@ fun DownloadTaskCard(
       ) {
         val hintText = when {
           isCompleted -> FormatUtils.formatBytes(task.totalBytes.coerceAtLeast(task.downloadedBytes))
-          state == DownloadState.DOWNLOADING -> "Tap info for live thread details"
+          state == DownloadState.DOWNLOADING -> liveStats?.statusMessage?.takeIf { it.isNotBlank() } ?: "Tap info for live thread details"
           state == DownloadState.PAUSED -> "Paused • ${FormatUtils.formatBytes(task.downloadedBytes)} saved"
           state == DownloadState.QUEUED -> "Waiting in queue…"
           else -> task.errorMessage ?: "Download stopped"
@@ -665,8 +697,18 @@ private fun LiveDownloadDetailsSheet(
   val context = LocalContext.current
   val state = DownloadState.fromId(task.state)
   val cat = DownloadCategory.classify(task.fileName, task.format)
-  val rawProgress = if (task.totalBytes > 0L) {
-    (task.downloadedBytes.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
+  val effectiveTotal = if (state == DownloadState.DOWNLOADING && (liveStats?.totalBytes ?: 0L) > 0L) {
+    liveStats!!.totalBytes
+  } else {
+    task.totalBytes
+  }
+  val effectiveDownloaded = if (state == DownloadState.DOWNLOADING && liveStats != null && liveStats.downloadedBytes >= 0L) {
+    liveStats.downloadedBytes
+  } else {
+    task.downloadedBytes
+  }
+  val rawProgress = if (effectiveTotal > 0L) {
+    (effectiveDownloaded.toFloat() / effectiveTotal.toFloat()).coerceIn(0f, 1f)
   } else 0f
   val animatedProgress by animateFloatAsState(
     targetValue = rawProgress,
@@ -674,7 +716,7 @@ private fun LiveDownloadDetailsSheet(
     label = "sheet_progress"
   )
   val pct = (rawProgress * 100).toInt()
-  val remainingBytes = (task.totalBytes - task.downloadedBytes).coerceAtLeast(0L)
+  val remainingBytes = (effectiveTotal - effectiveDownloaded).coerceAtLeast(0L)
   val speed = liveStats?.speedBytesPerSec?.takeIf { it > 0L } ?: task.speedBytesPerSec
   val eta = liveStats?.etaSeconds?.takeIf { it > 0L } ?: task.etaSeconds
 
@@ -716,9 +758,13 @@ private fun LiveDownloadDetailsSheet(
           modifier = Modifier.padding(14.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          DiagRow("Status", if (state == DownloadState.DOWNLOADING && task.totalBytes > 0L) "Downloading ($pct%)" else state.label)
-          DiagRow("Downloaded", "${FormatUtils.formatBytes(task.downloadedBytes)}${if (task.totalBytes > 0L) " / ${FormatUtils.formatBytes(task.totalBytes)}" else ""}")
-          if (task.totalBytes > 0L) DiagRow("Remaining", FormatUtils.formatBytes(remainingBytes))
+          DiagRow("Status", when {
+            state == DownloadState.DOWNLOADING && !liveStats?.statusMessage.isNullOrBlank() -> liveStats!!.statusMessage
+            state == DownloadState.DOWNLOADING && effectiveTotal > 0L -> "Downloading ($pct%)"
+            else -> state.label
+          })
+          DiagRow("Downloaded", "${FormatUtils.formatBytes(effectiveDownloaded)}${if (effectiveTotal > 0L) " / ${FormatUtils.formatBytes(effectiveTotal)}" else ""}")
+          if (effectiveTotal > 0L) DiagRow("Remaining", FormatUtils.formatBytes(remainingBytes))
           DiagRow("Current Speed", if (speed > 0L) FormatUtils.formatSpeed(speed) else "—")
           DiagRow("Estimated Time", if (eta > 0L) FormatUtils.formatEta(eta) else "—")
           HorizontalDivider()

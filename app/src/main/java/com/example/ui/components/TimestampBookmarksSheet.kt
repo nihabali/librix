@@ -154,7 +154,7 @@ fun TimestampBookmarksSheet(
           verticalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier.fillMaxWidth()
         ) {
-          items(bookmarks, key = { it.id }) { bm ->
+          items(bookmarks, key = { it.id }, contentType = { "timestamp_bookmark" }) { bm ->
             val targetMs = bm.scrollOffset.toLong().coerceAtLeast(0L)
             Surface(
               color = MaterialTheme.colorScheme.surfaceContainerLow,

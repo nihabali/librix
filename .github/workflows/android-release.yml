@@ -45,7 +45,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
 
@@ -130,7 +130,7 @@ jobs:
           } > "$RUNNER_TEMP/release_notes.md"
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -151,7 +151,7 @@ jobs:
           "$SDKMANAGER" --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -172,40 +172,25 @@ jobs:
           [ -z "$STORE_PASSWORD" ] && MISSING="${MISSING} STORE_PASSWORD"
           [ -z "$KEY_PASSWORD" ] && MISSING="${MISSING} KEY_PASSWORD"
 
-          if [ -z "$MISSING" ]; then
-            echo "Using release signing keystore from GitHub Secrets."
-            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/my-upload-key.jks"
-            if ! keytool -list -alias upload -keystore "$RUNNER_TEMP/my-upload-key.jks" -storepass "$STORE_PASSWORD" > /dev/null 2>&1; then
-              echo "::error::Keystore verification failed. Confirm KEYSTORE_BASE64 is valid single-line base64 of your .jks file, STORE_PASSWORD matches, and key alias is 'upload'."
-              exit 1
-            fi
-            export KEYSTORE_PATH="$RUNNER_TEMP/my-upload-key.jks"
-            ./gradlew :app:assembleRelease \
-              -PenableAbiSplits=true \
-              -PappVersionName="$VERSION_NAME" \
-              -PappVersionCode="$VERSION_CODE" \
-              --stacktrace
-            echo "build_variant=release" >> "$GITHUB_OUTPUT"
-            echo "signed_with=release keystore" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Missing GitHub Secrets:${MISSING}. Make sure they are added under Settings -> Secrets and variables -> Actions -> Secrets (not Variables). Falling back to debug-signed APKs."
-            if [ ! -f debug.keystore ]; then
-              keytool -genkeypair -v \
-                -keystore debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
-            ./gradlew :app:assembleDebug \
-              -PenableAbiSplits=true \
-              -PappVersionName="$VERSION_NAME" \
-              -PappVersionCode="$VERSION_CODE" \
-              --stacktrace
-            echo "build_variant=debug" >> "$GITHUB_OUTPUT"
-            echo "signed_with=temporary debug key" >> "$GITHUB_OUTPUT"
+          if [ -n "$MISSING" ]; then
+            echo "::error::Missing required GitHub Secrets:${MISSING}. Add them under Settings -> Secrets and variables -> Actions -> Secrets (not Variables). Release build aborted."
+            exit 1
           fi
+
+          echo "Using release signing keystore from GitHub Secrets."
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/my-upload-key.jks"
+          if ! keytool -list -alias upload -keystore "$RUNNER_TEMP/my-upload-key.jks" -storepass "$STORE_PASSWORD" > /dev/null 2>&1; then
+            echo "::error::Keystore verification failed. Confirm KEYSTORE_BASE64 is valid single-line base64 of your .jks file, STORE_PASSWORD matches, and key alias is 'upload'."
+            exit 1
+          fi
+          export KEYSTORE_PATH="$RUNNER_TEMP/my-upload-key.jks"
+          ./gradlew :app:assembleRelease \
+            -PenableAbiSplits=true \
+            -PappVersionName="$VERSION_NAME" \
+            -PappVersionCode="$VERSION_CODE" \
+            --stacktrace
+          echo "build_variant=release" >> "$GITHUB_OUTPUT"
+          echo "signed_with=release keystore" >> "$GITHUB_OUTPUT"
 
       - name: Prepare release APK assets & checksums
         env:
@@ -259,7 +244,7 @@ jobs:
           } >> "$RUNNER_TEMP/release_notes.md"
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}
           name: ${{ steps.meta.outputs.release_title }}

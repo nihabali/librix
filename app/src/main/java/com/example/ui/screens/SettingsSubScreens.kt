@@ -94,7 +94,7 @@ internal fun AppearanceSettingsContent(
       SettingsSectionCard(title = "Theme & Colors") {
         Text("Theme Mode", style = MaterialTheme.typography.labelLarge)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(ThemeMode.entries) { mode ->
+          items(ThemeMode.entries, key = { it.id }, contentType = { "theme_chip" }) { mode ->
             FilterChip(
               selected = prefs.themeMode == mode,
               onClick = { viewModel.setThemeMode(mode) },
@@ -133,7 +133,7 @@ internal fun AppearanceSettingsContent(
           }
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(ColorPalettePreset.entries) { preset ->
+          items(ColorPalettePreset.entries, key = { it.id }, contentType = { "palette_chip" }) { preset ->
             val isSelected = if (preset == ColorPalettePreset.MONOCHROME) {
               prefs.monochromeMode || (!prefs.dynamicColor && prefs.colorPalette == preset && prefs.accentOverrideHex == null)
             } else {
@@ -158,7 +158,7 @@ internal fun AppearanceSettingsContent(
         }
         Text("Quick Swatches", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-          items(AccentColorOptions) { hex ->
+          items(AccentColorOptions, key = { it }, contentType = { "accent_swatch" }) { hex ->
             val selected = !prefs.monochromeMode && !prefs.dynamicColor && prefs.accentOverrideHex == hex
             Box(
               modifier = Modifier
@@ -222,7 +222,7 @@ internal fun AppearanceSettingsContent(
         )
         Text("Grid Columns: ${prefs.gridColumns}", style = MaterialTheme.typography.labelLarge)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(listOf(2, 3, 4)) { cols ->
+          items(listOf(2, 3, 4), key = { it }, contentType = { "grid_col_chip" }) { cols ->
             FilterChip(
               selected = prefs.gridColumns == cols,
               onClick = { viewModel.setGridColumns(cols) },
@@ -247,7 +247,7 @@ internal fun AppearanceSettingsContent(
     item {
       SettingsSectionCard(title = "App Launcher Icon") {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          items(AppIconVariant.entries, key = { it.id }) { variant ->
+          items(AppIconVariant.entries, key = { it.id }, contentType = { "icon_variant_card" }) { variant ->
             val isSelected = prefs.appIconVariantId == variant.id
             Card(
               onClick = { viewModel.selectAppIcon(variant) },
@@ -303,7 +303,7 @@ internal fun NetworkSettingsContent(
           color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(DnsProvider.entries, key = { it.id }) { provider ->
+          items(DnsProvider.entries, key = { it.id }, contentType = { "dns_chip" }) { provider ->
             FilterChip(
               selected = prefs.dnsProvider == provider,
               onClick = { viewModel.setDnsProvider(provider) },
@@ -403,7 +403,7 @@ internal fun DownloadsStorageSettingsContent(
         HorizontalDivider()
         Text("Concurrent Downloads: ${prefs.maxConcurrentDownloads}", style = MaterialTheme.typography.labelLarge)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(listOf(1, 2, 3, 4, 5)) { c ->
+          items(listOf(1, 2, 3, 4, 5), key = { it }, contentType = { "concurrency_chip" }) { c ->
             FilterChip(
               selected = prefs.maxConcurrentDownloads == c,
               onClick = { viewModel.setMaxConcurrentDownloads(c) },
@@ -414,7 +414,7 @@ internal fun DownloadsStorageSettingsContent(
         }
         Text("Threads per Download: ${prefs.downloadThreads}", style = MaterialTheme.typography.labelLarge)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(listOf(1, 2, 3, 4)) { t ->
+          items(listOf(1, 2, 3, 4), key = { it }, contentType = { "thread_chip" }) { t ->
             FilterChip(
               selected = prefs.downloadThreads == t,
               onClick = { viewModel.setDownloadThreads(t) },
@@ -430,7 +430,7 @@ internal fun DownloadsStorageSettingsContent(
         )
         if (prefs.autoRetryDownloads) {
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(listOf(1, 2, 3, 5)) { r ->
+            items(listOf(1, 2, 3, 5), key = { it }, contentType = { "retry_count_chip" }) { r ->
               FilterChip(
                 selected = prefs.downloadMaxRetries == r,
                 onClick = { viewModel.setDownloadMaxRetries(r) },
@@ -440,7 +440,7 @@ internal fun DownloadsStorageSettingsContent(
             }
           }
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(listOf(5, 10, 30, 60)) { sec ->
+            items(listOf(5, 10, 30, 60), key = { it }, contentType = { "retry_delay_chip" }) { sec ->
               FilterChip(
                 selected = prefs.downloadRetryDelaySec == sec,
                 onClick = { viewModel.setDownloadRetryDelaySec(sec) },
@@ -511,7 +511,7 @@ internal fun DownloadsStorageSettingsContent(
         )
         Text("Thumbnail Cache Limit", style = MaterialTheme.typography.labelLarge)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(listOf(50, 100, 150, 250, 500)) { mb ->
+          items(listOf(50, 100, 150, 250, 500), key = { it }, contentType = { "image_cache_chip" }) { mb ->
             FilterChip(
               selected = prefs.imageCacheLimitMb == mb,
               onClick = { viewModel.setImageCacheLimitMb(mb) },
@@ -522,7 +522,7 @@ internal fun DownloadsStorageSettingsContent(
         }
         Text("HTTP / Feed Cache Limit", style = MaterialTheme.typography.labelLarge)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(listOf(16, 32, 64, 128)) { mb ->
+          items(listOf(16, 32, 64, 128), key = { it }, contentType = { "http_cache_chip" }) { mb ->
             FilterChip(
               selected = prefs.httpCacheLimitMb == mb,
               onClick = { viewModel.setHttpCacheLimitMb(mb) },
@@ -583,7 +583,7 @@ internal fun ReadingPlaybackSettingsContent(
         )
         Text("Reading Font", style = MaterialTheme.typography.labelLarge)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(ReadingFontFamily.entries) { ff ->
+          items(ReadingFontFamily.entries, key = { it.id }, contentType = { "font_family_chip" }) { ff ->
             FilterChip(
               selected = prefs.readerFontFamily == ff,
               onClick = { viewModel.setReaderFontFamily(ff) },
@@ -624,7 +624,7 @@ internal fun ReadingPlaybackSettingsContent(
         )
         Text("Default Sleep Timer: ${prefs.defaultSleepTimerMinutes} min", style = MaterialTheme.typography.labelLarge)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(listOf(15, 30, 45, 60)) { min ->
+          items(listOf(15, 30, 45, 60), key = { it }, contentType = { "sleep_timer_chip" }) { min ->
             FilterChip(
               selected = prefs.defaultSleepTimerMinutes == min,
               onClick = { viewModel.setDefaultSleepTimer(min) },

@@ -50,9 +50,11 @@ class DownloadManagerController(
         incomplete.forEach { task ->
           val file = File(task.localFilePath)
           if (task.state == DownloadState.DOWNLOADING.id) {
+            val savedBytes = DownloadIntegrityHelper.savedDownloadedBytes(file)
+              .takeIf { it > 0L } ?: task.downloadedBytes
             downloadDao.upsert(
               task.copy(
-                downloadedBytes = if (file.exists()) file.length() else task.downloadedBytes,
+                downloadedBytes = savedBytes,
                 state = DownloadState.PAUSED.id,
                 speedBytesPerSec = 0L,
                 etaSeconds = 0L
@@ -91,8 +93,12 @@ class DownloadManagerController(
       localFilePath = targetFile.absolutePath,
       thumbnailUrl = thumbnailUrl,
       totalBytes = file.sizeBytes,
-      downloadedBytes = if (targetFile.exists()) targetFile.length() else 0L,
+      downloadedBytes = DownloadIntegrityHelper.savedDownloadedBytes(targetFile),
       state = DownloadState.QUEUED.id,
+      etag = existing?.etag,
+      lastModified = existing?.lastModified,
+      expectedMd5 = file.md5 ?: existing?.expectedMd5,
+      expectedSha1 = file.sha1 ?: existing?.expectedSha1,
       createdAt = existing?.createdAt ?: System.currentTimeMillis(),
       updatedAt = System.currentTimeMillis()
     )
@@ -107,7 +113,8 @@ class DownloadManagerController(
       runCatching { workManager.cancelWorkById(UUID.fromString(uuidStr)) }
     }
     workManager.cancelUniqueWork("librix_dl_$taskId")
-    val bytes = File(task.localFilePath).let { if (it.exists()) it.length() else task.downloadedBytes }
+    val bytes = DownloadIntegrityHelper.savedDownloadedBytes(File(task.localFilePath))
+      .takeIf { it > 0L } ?: task.downloadedBytes
     downloadDao.upsert(
       task.copy(
         state = DownloadState.PAUSED.id,
@@ -117,6 +124,7 @@ class DownloadManagerController(
         updatedAt = System.currentTimeMillis()
       )
     )
+    DownloadRuntimeRegistry.remove(taskId)
   }
 
   suspend fun resumeDownload(taskId: String) {
@@ -156,8 +164,11 @@ class DownloadManagerController(
     downloadDao.upsert(
       task.copy(
         state = DownloadState.CANCELLED.id,
+        downloadedBytes = 0L,
         speedBytesPerSec = 0L,
         etaSeconds = 0L,
+        etag = null,
+        lastModified = null,
         updatedAt = System.currentTimeMillis()
       )
     )
@@ -165,7 +176,10 @@ class DownloadManagerController(
       runCatching { workManager.cancelWorkById(UUID.fromString(uuidStr)) }
     }
     workManager.cancelUniqueWork("librix_dl_$taskId")
-    File(task.localFilePath).delete()
+    val targetFile = File(task.localFilePath)
+    DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+    targetFile.delete()
+    DownloadRuntimeRegistry.remove(taskId)
   }
 
   suspend fun deleteDownload(taskId: String) {
@@ -174,7 +188,10 @@ class DownloadManagerController(
       runCatching { workManager.cancelWorkById(UUID.fromString(uuidStr)) }
     }
     workManager.cancelUniqueWork("librix_dl_$taskId")
-    File(task.localFilePath).delete()
+    val targetFile = File(task.localFilePath)
+    DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+    targetFile.delete()
+    DownloadRuntimeRegistry.remove(taskId)
     downloadDao.deleteById(taskId)
   }
 

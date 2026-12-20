@@ -419,7 +419,7 @@ fun PdfReaderScreen(
                 }
               }
           ) {
-            items(pageCount, key = { it }) { pageIdx ->
+            items(count = pageCount, key = { it }, contentType = { "pdf_page" }) { pageIdx ->
               PdfPageBitmapView(
                 engine = engine,
                 pageIndex = pageIdx,
@@ -605,7 +605,7 @@ fun PdfReaderScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.height(320.dp)
               ) {
-                items(pdfBookmarks, key = { it.id }) { bm ->
+                items(pdfBookmarks, key = { it.id }, contentType = { "pdf_bookmark" }) { bm ->
                   Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
@@ -645,7 +645,7 @@ fun PdfReaderScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.height(320.dp)
               ) {
-                items(pageHighlights, key = { it.id }) { h ->
+                items(pageHighlights, key = { it.id }, contentType = { "pdf_highlight" }) { h ->
                   Surface(
                     color = h.highlightColor.color.copy(alpha = 0.22f),
                     shape = RoundedCornerShape(12.dp),

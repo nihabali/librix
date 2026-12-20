@@ -71,6 +71,8 @@ object NetworkModule {
   val imageOkHttpClient: OkHttpClient
     get() = imageClientInstance
 
+  fun isInitialized(): Boolean = httpCache != null
+
   fun init(
     context: Context,
     proxy: ProxyConfig = ProxyConfig(),
@@ -291,7 +293,7 @@ object NetworkModule {
 
   private fun buildApiDispatcher(): Dispatcher = Dispatcher().apply {
     maxRequests = 40
-    maxRequestsPerHost = 16
+    maxRequestsPerHost = 6
   }
 
   private fun buildApiClient(
@@ -305,7 +307,6 @@ object NetworkModule {
       .connectTimeout(12, TimeUnit.SECONDS)
       .readTimeout(24, TimeUnit.SECONDS)
       .writeTimeout(20, TimeUnit.SECONDS)
-      .pingInterval(20, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .retryOnConnectionFailure(true)
@@ -328,12 +329,11 @@ object NetworkModule {
     return OkHttpClient.Builder()
       .dispatcher(Dispatcher().apply {
         maxRequests = 40
-        maxRequestsPerHost = 16
+        maxRequestsPerHost = 6
       })
       .connectionPool(sharedConnectionPool)
       .connectTimeout(10, TimeUnit.SECONDS)
       .readTimeout(18, TimeUnit.SECONDS)
-      .pingInterval(20, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .retryOnConnectionFailure(true)
@@ -360,7 +360,6 @@ object NetworkModule {
       .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
       .connectTimeout(20, TimeUnit.SECONDS)
       .readTimeout(90, TimeUnit.SECONDS)
-      .pingInterval(20, TimeUnit.SECONDS)
       .followRedirects(true)
       .followSslRedirects(true)
       .retryOnConnectionFailure(true)

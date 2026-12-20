@@ -194,7 +194,11 @@ fun ExploreScreen(
               MediaTypeFilter.IMAGES,
               MediaTypeFilter.OTHER
             )
-            items(filters, key = { it.id }) { filter ->
+            items(
+              items = filters,
+              key = { it.id },
+              contentType = { "filter_chip" }
+            ) { filter ->
               FilterChip(
                 selected = uiState.mediaTypeFilter == filter,
                 onClick = { viewModel.setMediaTypeFilter(filter) },

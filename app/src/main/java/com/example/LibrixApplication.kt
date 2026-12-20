@@ -7,8 +7,10 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.authentication.KeystoreCrypto
 import com.example.di.AppContainer
 import com.example.domain.model.DnsProvider
+import com.example.domain.model.ProxyMode
 import com.example.network.DnsConfig
 import com.example.network.NetworkModule
 import com.example.network.ProxyConfig
@@ -34,8 +36,23 @@ class LibrixApplication : Application(), ImageLoaderFactory {
       preferIpv4 = cachePrefs.getBoolean(KEY_PREFER_IPV4, true),
       fastCacheMode = cachePrefs.getBoolean(KEY_FAST_CACHE_MODE, true)
     )
-    NetworkModule.init(this, dnsConfig = initialDns, httpCacheLimitMb = initialHttpMb)
+    val initialProxy = ProxyConfig(
+      mode = ProxyMode.fromId(cachePrefs.getString(KEY_PROXY_MODE, ProxyMode.NONE.id).orEmpty()),
+      host = cachePrefs.getString(KEY_PROXY_HOST, "").orEmpty(),
+      port = cachePrefs.getInt(KEY_PROXY_PORT, 8080).coerceIn(1, 65535),
+      username = cachePrefs.getString(KEY_PROXY_USERNAME, "").orEmpty(),
+      password = cachePrefs.getString(KEY_PROXY_PASSWORD_ENC, null)
+        ?.takeIf { it.isNotBlank() }
+        ?.let { KeystoreCrypto.decrypt(it) }
+        .orEmpty()
+    )
+    NetworkModule.init(this, proxy = initialProxy, dnsConfig = initialDns, httpCacheLimitMb = initialHttpMb)
     container = AppContainer(this)
+
+    // Migrate any legacy plaintext proxy password in DataStore to Keystore-encrypted format
+    appScope.launch {
+      container.settingsDataStore.migrateLegacyProxyPassword()
+    }
 
     // Keep OkHttp / Coil / Downloader proxy, DNS, and cache limits in sync reactively
     appScope.launch {
@@ -51,6 +68,14 @@ class LibrixApplication : Application(), ImageLoaderFactory {
         }
         .distinctUntilChanged()
         .collect { proxy ->
+          val encPass = if (proxy.password.isEmpty()) "" else runCatching { KeystoreCrypto.encrypt(proxy.password) }.getOrDefault("")
+          cachePrefs.edit()
+            .putString(KEY_PROXY_MODE, proxy.mode.id)
+            .putString(KEY_PROXY_HOST, proxy.host)
+            .putInt(KEY_PROXY_PORT, proxy.port)
+            .putString(KEY_PROXY_USERNAME, proxy.username)
+            .putString(KEY_PROXY_PASSWORD_ENC, encPass)
+            .apply()
           NetworkModule.applyProxy(proxy)
         }
     }
@@ -136,5 +161,10 @@ class LibrixApplication : Application(), ImageLoaderFactory {
     const val KEY_DNS_PROVIDER = "dns_provider"
     const val KEY_PREFER_IPV4 = "prefer_ipv4"
     const val KEY_FAST_CACHE_MODE = "fast_cache_mode"
+    const val KEY_PROXY_MODE = "proxy_mode"
+    const val KEY_PROXY_HOST = "proxy_host"
+    const val KEY_PROXY_PORT = "proxy_port"
+    const val KEY_PROXY_USERNAME = "proxy_username"
+    const val KEY_PROXY_PASSWORD_ENC = "proxy_password_enc"
   }
 }

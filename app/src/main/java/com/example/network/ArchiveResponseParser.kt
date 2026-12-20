@@ -106,12 +106,12 @@ object ArchiveResponseParser {
     val licenseUrl = meta.optFirstString("licenseurl").takeIf { it.isNotBlank() }
     val rights = meta.optStringList("rights").joinToString("; ").takeIf { it.isNotBlank() }
     val itemSize = root.optLong("item_size", -1L).takeIf { it > 0L }
-    val downloads = meta.optLong("downloads", -1L).takeIf { it >= 0L }
-    val favoritesCount = when {
-      meta.has("num_favorites") -> meta.optLong("num_favorites", -1L).takeIf { it >= 0L }
-      root.has("num_favorites") -> root.optLong("num_favorites", -1L).takeIf { it >= 0L }
-      else -> null
-    }
+    val downloads = parseOptionalCount(meta, "downloads")
+      ?: parseOptionalCount(root, "downloads")
+    val favoritesCount = parseOptionalCount(meta, "num_favorites")
+      ?: parseOptionalCount(root, "num_favorites")
+      ?: parseOptionalCount(meta, "favorites")
+      ?: parseOptionalCount(root, "favorites")
     val reviewsJson = root.optJSONArray("reviews") ?: JSONArray()
     val reviews = buildList {
       for (i in 0 until reviewsJson.length()) {
@@ -166,6 +166,7 @@ object ArchiveResponseParser {
         val track = f.optString("track").takeIf { it.isNotBlank() }
         val lengthSec = parseLengthSeconds(f.optString("length"))
         val md5 = f.optString("md5").takeIf { it.isNotBlank() }
+        val sha1 = f.optString("sha1").takeIf { it.isNotBlank() }
 
         add(
           ArchiveFile(
@@ -177,7 +178,8 @@ object ArchiveResponseParser {
             track = track,
             lengthSeconds = lengthSec,
             md5 = md5,
-            isPrivate = false
+            isPrivate = false,
+            sha1 = sha1
           )
         )
       }
@@ -321,6 +323,17 @@ object ArchiveResponseParser {
       else -> null
     } ?: return null
     return value.takeIf { it > 0f && it <= 5f }
+  }
+
+  private fun parseOptionalCount(obj: JSONObject, key: String): Long? {
+    if (!obj.has(key) || obj.isNull(key)) return null
+    val raw = obj.opt(key)
+    val value = when (raw) {
+      is Number -> raw.toLong()
+      is String -> raw.trim().toLongOrNull()
+      else -> null
+    } ?: return null
+    return value.takeIf { it >= 0L }
   }
 
   private fun pickPrimaryDisplayFormat(formats: List<String>, mediaType: String): String {

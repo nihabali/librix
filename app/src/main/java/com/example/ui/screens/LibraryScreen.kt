@@ -152,7 +152,7 @@ fun LibraryScreen(
               contentPadding = PaddingValues(16.dp),
               verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              items(collections, key = { it.id }) { col ->
+              items(collections, key = { it.id }, contentType = { "collection_card" }) { col ->
                 Card(
                   onClick = { onOpenCollection(col.id) },
                   shape = RoundedCornerShape(14.dp),
@@ -240,7 +240,11 @@ fun LibraryScreen(
             if (completedDownloads.isNotEmpty()) {
               item {
                 androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                  items(com.example.domain.model.DownloadCategory.entries) { cat ->
+                  items(
+                    items = com.example.domain.model.DownloadCategory.entries,
+                    key = { it.name },
+                    contentType = { "category_chip" }
+                  ) { cat ->
                     val count = if (cat == com.example.domain.model.DownloadCategory.ALL) completedDownloads.size
                     else completedDownloads.count { com.example.domain.model.DownloadCategory.classify(it.fileName, it.format) == cat }
                     if (cat == com.example.domain.model.DownloadCategory.ALL || count > 0) {
@@ -263,7 +267,7 @@ fun LibraryScreen(
                 )
               }
             } else {
-              items(filteredDl, key = { it.id }) { task ->
+              items(filteredDl, key = { it.id }, contentType = { "download_task_card" }) { task ->
                 DownloadTaskCard(
                   task = task,
                   onPause = {},
@@ -292,7 +296,7 @@ fun LibraryScreen(
               contentPadding = PaddingValues(16.dp),
               verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              items(favorites, key = { it.identifier }) { fav ->
+              items(favorites, key = { it.identifier }, contentType = { "favorite_card" }) { fav ->
                 Card(
                   onClick = { onOpenItem(fav.identifier) },
                   shape = RoundedCornerShape(12.dp),
@@ -339,7 +343,7 @@ fun LibraryScreen(
               contentPadding = PaddingValues(16.dp),
               verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              items(bookmarks, key = { it.id }) { bm ->
+              items(bookmarks, key = { it.id }, contentType = { "bookmark_card" }) { bm ->
                 Card(
                   onClick = {
                     val fmt = if (bm.fileName.endsWith(".epub", true)) "EPUB" else "PDF"
@@ -376,7 +380,7 @@ fun LibraryScreen(
           ) {
             if (readingHistory.isNotEmpty()) {
               item { Text("Reading Progress", style = MaterialTheme.typography.titleMedium) }
-              items(readingHistory, key = { "read_${it.identifier}_${it.fileName}" }) { r ->
+              items(readingHistory, key = { "read_${it.identifier}_${it.fileName}" }, contentType = { "reading_progress_card" }) { r ->
                 Card(
                   onClick = { onResumeReading(r.identifier, r.itemTitle, r.fileName, r.format, r.thumbnailUrl) },
                   colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
@@ -402,7 +406,7 @@ fun LibraryScreen(
 
             if (listeningHistory.isNotEmpty()) {
               item { Text("Listening & Watching History", style = MaterialTheme.typography.titleMedium) }
-              items(listeningHistory, key = { "listen_${it.identifier}_${it.fileName}" }) { l ->
+              items(listeningHistory, key = { "listen_${it.identifier}_${it.fileName}" }, contentType = { "listening_progress_card" }) { l ->
                 Card(
                   onClick = { onOpenItem(l.identifier) },
                   colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
@@ -437,7 +441,7 @@ fun LibraryScreen(
                   TextButton(onClick = { viewModel.clearViewedHistory() }) { Text("Clear") }
                 }
               }
-              items(recentlyViewed, key = { "view_${it.identifier}" }) { v ->
+              items(recentlyViewed, key = { "view_${it.identifier}" }, contentType = { "viewed_row" }) { v ->
                 Row(
                   modifier = Modifier
                     .fillMaxWidth()
@@ -562,7 +566,11 @@ fun CollectionDetailScreen(
             )
           }
         }
-        items(items.size, key = { items[it].identifier }) { index ->
+        items(
+          count = items.size,
+          key = { items[it].identifier },
+          contentType = { "collection_item_card" }
+        ) { index ->
           val item = items[index]
           Card(
             onClick = { onOpenItem(item.identifier) },

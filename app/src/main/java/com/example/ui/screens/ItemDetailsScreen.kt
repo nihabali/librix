@@ -85,6 +85,8 @@ import com.example.domain.model.ArchiveFile
 import com.example.domain.model.ArchiveReview
 import com.example.domain.model.DownloadState
 import com.example.domain.model.ItemMetadata
+import com.example.download.DownloadLiveStats
+import com.example.download.DownloadRuntimeRegistry
 import com.example.ui.components.ArchiveThumbnail
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ImagePreviewDialog
@@ -111,6 +113,7 @@ fun ItemDetailsScreen(
   val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
   val collections by viewModel.collections.collectAsStateWithLifecycle()
   val downloadsMap by viewModel.itemDownloads.collectAsStateWithLifecycle()
+  val liveStatsMap by DownloadRuntimeRegistry.stats.collectAsStateWithLifecycle()
 
   var showCollectionDialog by remember { mutableStateOf(false) }
   var showDownloadPicker by remember { mutableStateOf(false) }
@@ -555,7 +558,8 @@ fun ItemDetailsScreen(
             val visibleReviews = if (reviewsExpanded) meta.reviews else meta.reviews.take(5)
             items(
               items = visibleReviews,
-              key = { r -> "rev_${r.reviewer}_${r.date}_${r.title.hashCode()}_${r.body.hashCode()}" }
+              key = { r -> "rev_${r.reviewer}_${r.date}_${r.title.hashCode()}_${r.body.hashCode()}" },
+              contentType = { "review_card" }
             ) { review ->
               ReviewCard(review = review)
             }
@@ -643,11 +647,16 @@ fun ItemDetailsScreen(
             }
             val visibleFiles = if (filesExpanded) filteredFiles else filteredFiles.take(5)
 
-            items(visibleFiles, key = { it.name }) { file ->
+            items(
+              items = visibleFiles,
+              key = { it.name },
+              contentType = { "file_row" }
+            ) { file ->
               val dlTask = downloadsMap[file.name]
               FileRowCard(
                 file = file,
                 downloadTask = dlTask,
+                liveStats = dlTask?.let { liveStatsMap[it.id] },
                 isRestricted = meta.isRestricted || meta.isDark,
                 onDownload = { startDownloadWithPermission(file) },
                 onOpenOrPlay = {
@@ -747,7 +756,11 @@ fun ItemDetailsScreen(
                 modifier = Modifier.height(320.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
               ) {
-                items(downloadableFiles, key = { it.name }) { f ->
+                items(
+                  items = downloadableFiles,
+                  key = { it.name },
+                  contentType = { "download_option" }
+                ) { f ->
                   OutlinedButton(
                     onClick = {
                       showDownloadPicker = false
@@ -993,6 +1006,7 @@ private fun ReviewCard(review: ArchiveReview) {
 private fun FileRowCard(
   file: ArchiveFile,
   downloadTask: DownloadTaskEntity?,
+  liveStats: DownloadLiveStats? = null,
   isRestricted: Boolean,
   onDownload: () -> Unit,
   onOpenOrPlay: () -> Unit
@@ -1056,10 +1070,12 @@ private fun FileRowCard(
           }
         }
       }
-      if (downloadTask != null && downloadTask.state == DownloadState.DOWNLOADING.id && downloadTask.totalBytes > 0) {
+      val dlTotal = liveStats?.totalBytes?.takeIf { it > 0L } ?: downloadTask?.totalBytes ?: 0L
+      val dlDone = liveStats?.downloadedBytes ?: downloadTask?.downloadedBytes ?: 0L
+      if (downloadTask != null && downloadTask.state == DownloadState.DOWNLOADING.id && dlTotal > 0) {
         Spacer(Modifier.height(6.dp))
         LinearProgressIndicator(
-          progress = { (downloadTask.downloadedBytes.toFloat() / downloadTask.totalBytes.toFloat()).coerceIn(0f, 1f) },
+          progress = { (dlDone.toFloat() / dlTotal.toFloat()).coerceIn(0f, 1f) },
           modifier = Modifier.fillMaxWidth()
         )
       }

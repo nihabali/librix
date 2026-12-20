@@ -1,5 +1,6 @@
 package com.example.core
 
+import java.io.File
 import java.net.URI
 import java.util.Locale
 import kotlin.math.ln
@@ -81,7 +82,49 @@ object FormatUtils {
   }
 
   fun sanitizeFileName(name: String): String {
-    return name.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(120).ifBlank { "archive_file" }
+    val base = name.substringAfterLast('/').substringAfterLast('\\')
+    val sanitized = base
+      .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+      .replace(Regex("\\.{2,}"), "_")
+      .trimStart('.')
+      .take(120)
+    return if (sanitized.isBlank() || sanitized.all { it == '_' || it == '.' || it == '-' }) {
+      "archive_file"
+    } else {
+      sanitized
+    }
+  }
+
+  /**
+   * Returns true only when [raw] is a valid HTTPS URL pointing to archive.org
+   * or a subdomain of archive.org (without userinfo or unexpected ports).
+   */
+  fun isAllowedArchiveDownloadUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return false
+    return runCatching {
+      val uri = URI(trimmed)
+      val scheme = uri.scheme?.lowercase(Locale.US) ?: return@runCatching false
+      if (scheme != "https") return@runCatching false
+      if (uri.userInfo != null) return@runCatching false
+      val port = uri.port
+      if (port != -1 && port != 443) return@runCatching false
+      val host = uri.host?.lowercase(Locale.US)?.trimEnd('.') ?: return@runCatching false
+      if (host.isEmpty() || !host.matches(Regex("^[a-z0-9.-]+$"))) return@runCatching false
+      host == "archive.org" || host.endsWith(".archive.org")
+    }.getOrDefault(false)
+  }
+
+  /**
+   * Verifies [file]'s canonical path is strictly inside [baseDir].
+   */
+  fun isFileInsideDirectory(file: File, baseDir: File): Boolean {
+    return runCatching {
+      val baseCanonical = baseDir.canonicalPath
+      val targetCanonical = file.canonicalPath
+      val prefix = if (baseCanonical.endsWith(File.separator)) baseCanonical else baseCanonical + File.separator
+      targetCanonical.startsWith(prefix)
+    }.getOrDefault(false)
   }
 
   fun thumbnailUrlFor(identifier: String): String =

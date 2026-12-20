@@ -276,7 +276,11 @@ internal fun SettingsProxyCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant
           )
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(ProxyMode.entries) { mode ->
+            items(
+              items = ProxyMode.entries,
+              key = { it.id },
+              contentType = { "proxy_mode_chip" }
+            ) { mode ->
               FilterChip(
                 selected = proxyMode == mode,
                 onClick = { proxyMode = mode },

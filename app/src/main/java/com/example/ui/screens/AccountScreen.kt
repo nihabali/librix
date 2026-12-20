@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.runtime.DisposableEffect
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -531,7 +536,7 @@ fun AccountScreen(
                     EmptyProfileNote("No public favorites found on your Internet Archive profile.")
                   }
                 } else {
-                  items(favs.data, key = { "ia_fav_${it.identifier}" }) { item ->
+                  items(favs.data, key = { "ia_fav_${it.identifier}" }, contentType = { "profile_item" }) { item ->
                     ProfileCompactItemRow(
                       title = item.title,
                       subtitle = item.creator.ifBlank { item.mediaType },
@@ -550,7 +555,7 @@ fun AccountScreen(
                 Spacer(Modifier.height(4.dp))
                 Text("Saved Offline / Local Favorites (${localFavorites.size})", style = MaterialTheme.typography.titleMedium)
               }
-              items(localFavorites, key = { "local_fav_${it.identifier}" }) { fav ->
+              items(localFavorites, key = { "local_fav_${it.identifier}" }, contentType = { "profile_item" }) { fav ->
                 ProfileCompactItemRow(
                   title = fav.title,
                   subtitle = fav.creator.ifBlank { fav.primaryFormat },
@@ -579,7 +584,7 @@ fun AccountScreen(
                 if (ups.data.isEmpty()) {
                   item { EmptyProfileNote("No public uploads found for this account.") }
                 } else {
-                  items(ups.data, key = { "ia_up_${it.identifier}" }) { item ->
+                  items(ups.data, key = { "ia_up_${it.identifier}" }, contentType = { "profile_item" }) { item ->
                     ProfileCompactItemRow(
                       title = item.title,
                       subtitle = item.date.ifBlank { item.mediaType },
@@ -600,7 +605,7 @@ fun AccountScreen(
                 EmptyProfileNote("No local collections yet. Use \"Collect\" on any item to organize your library.")
               }
             } else {
-              items(collections, key = { "col_${it.id}" }) { col ->
+              items(collections, key = { "col_${it.id}" }, contentType = { "collection_card" }) { col ->
                 Card(
                   onClick = { onOpenCollection(col.id) },
                   colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -649,7 +654,11 @@ fun AccountScreen(
           ProfileTab.HISTORY -> {
             item {
               LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(HistorySubTab.entries.size) { idx ->
+                items(
+                  count = HistorySubTab.entries.size,
+                  key = { idx -> HistorySubTab.entries[idx].name },
+                  contentType = { "history_tab_chip" }
+                ) { idx ->
                   val sub = HistorySubTab.entries[idx]
                   FilterChip(
                     selected = selectedHistoryTab == idx,
@@ -665,7 +674,7 @@ fun AccountScreen(
                 if (listeningProgress.isEmpty()) {
                   item { EmptyProfileNote("No watch or audio playback history yet.") }
                 } else {
-                  items(listeningProgress, key = { "media_${it.identifier}_${it.fileName}" }) { entry ->
+                  items(listeningProgress, key = { "media_${it.identifier}_${it.fileName}" }, contentType = { "media_history_card" }) { entry ->
                     val ratio = if (entry.durationMs > 0) (entry.positionMs.toFloat() / entry.durationMs).coerceIn(0f, 1f) else 0f
                     Card(
                       onClick = { onOpenItem(entry.identifier) },
@@ -713,7 +722,7 @@ fun AccountScreen(
               HistorySubTab.READING -> {
                 if (readingProgress.isNotEmpty()) {
                   item { Text("Reading Progress", style = MaterialTheme.typography.titleSmall) }
-                  items(readingProgress, key = { "read_${it.identifier}_${it.fileName}" }) { r ->
+                  items(readingProgress, key = { "read_${it.identifier}_${it.fileName}" }, contentType = { "reading_history_card" }) { r ->
                     Card(
                       onClick = { onOpenItem(r.identifier) },
                       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -768,7 +777,7 @@ fun AccountScreen(
                 if (recentlyViewed.isEmpty()) {
                   item { EmptyProfileNote("No recently viewed items yet.") }
                 } else {
-                  items(recentlyViewed, key = { "viewed_${it.identifier}" }) { v ->
+                  items(recentlyViewed, key = { "viewed_${it.identifier}" }, contentType = { "profile_item" }) { v ->
                     ProfileCompactItemRow(
                       title = v.title,
                       subtitle = v.creator.ifBlank { v.mediaType },
@@ -800,7 +809,7 @@ fun AccountScreen(
                 if (searchHistory.isEmpty()) {
                   item { EmptyProfileNote("No search history recorded yet.") }
                 } else {
-                  items(searchHistory, key = { "sh_${it.query}_${it.searchedAt}" }) { sh ->
+                  items(searchHistory, key = { "sh_${it.query}_${it.searchedAt}" }, contentType = { "search_history_card" }) { sh ->
                     Card(
                       onClick = { onRunSearch(sh.query, sh.mediaTypeId) },
                       colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -941,6 +950,35 @@ private fun BrowserSignInPane(
   onSessionCaptured: (String) -> Unit,
   modifier: Modifier = Modifier
 ) {
+  val sessionCaptured = remember { AtomicBoolean(false) }
+  var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+  fun clearWebViewSessionData(view: WebView?) {
+    val cookieManager = CookieManager.getInstance()
+    cookieManager.removeAllCookies(null)
+    cookieManager.flush()
+    view?.stopLoading()
+    view?.clearCache(true)
+    view?.clearHistory()
+    view?.clearFormData()
+  }
+
+  fun captureOnceIfReady(cookies: String, view: WebView?) {
+    if (!hasArchiveSessionCookies(cookies)) return
+    if (sessionCaptured.compareAndSet(false, true)) {
+      onSessionCaptured(cookies)
+      clearWebViewSessionData(view)
+    }
+  }
+
+  DisposableEffect(Unit) {
+    onDispose {
+      clearWebViewSessionData(webViewRef)
+      webViewRef?.destroy()
+      webViewRef = null
+    }
+  }
+
   Column(modifier = modifier.fillMaxSize()) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -951,7 +989,7 @@ private fun BrowserSignInPane(
       Text("Sign in at archive.org", style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
       Button(onClick = {
         val cookies = CookieManager.getInstance().getCookie("https://archive.org").orEmpty()
-        onSessionCaptured(cookies)
+        captureOnceIfReady(cookies, webViewRef)
       }) { Text("Complete") }
     }
     AndroidView(
@@ -959,19 +997,42 @@ private fun BrowserSignInPane(
         WebView(ctx).apply {
           settings.javaScriptEnabled = true
           settings.domStorageEnabled = true
-          CookieManager.getInstance().setAcceptCookie(true)
+          settings.allowFileAccess = false
+          settings.allowContentAccess = false
+          settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            settings.safeBrowsingEnabled = true
+          }
+          val cookieManager = CookieManager.getInstance()
+          cookieManager.setAcceptCookie(true)
+          cookieManager.setAcceptThirdPartyCookies(this, false)
           webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+              view: WebView?,
+              request: WebResourceRequest?
+            ): Boolean {
+              val url = request?.url?.toString().orEmpty()
+              return !FormatUtils.isAllowedArchiveDownloadUrl(url)
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
+              if (!url.isNullOrBlank() && !FormatUtils.isAllowedArchiveDownloadUrl(url)) return
               val cookies = CookieManager.getInstance().getCookie("https://archive.org").orEmpty()
-              if (cookies.contains("logged-in-user=") && cookies.contains("logged-in-sig=")) {
-                onSessionCaptured(cookies)
-              }
+              captureOnceIfReady(cookies, view)
             }
           }
+          webViewRef = this
           loadUrl(ExternalLinksConfig.INTERNET_ARCHIVE_LOGIN)
         }
       },
       modifier = Modifier.fillMaxSize()
     )
   }
+}
+
+private fun hasArchiveSessionCookies(cookieString: String): Boolean {
+  val pairs = cookieString.split(";").map { it.trim() }
+  val hasUser = pairs.any { it.startsWith("logged-in-user=") && it.substringAfter("logged-in-user=").isNotBlank() }
+  val hasSig = pairs.any { it.startsWith("logged-in-sig=") && it.substringAfter("logged-in-sig=").isNotBlank() }
+  return hasUser && hasSig
 }

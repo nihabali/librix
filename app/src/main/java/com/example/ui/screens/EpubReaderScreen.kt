@@ -489,7 +489,7 @@ fun EpubReaderScreen(
 
           when (tocTab) {
             0 -> LazyColumn(modifier = Modifier.height(340.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
-              items(loadedBook.chapters, key = { it.index }) { ch ->
+              items(loadedBook.chapters, key = { it.index }, contentType = { "epub_chapter" }) { ch ->
                 Row(
                   modifier = Modifier
                     .fillMaxWidth()
@@ -518,7 +518,7 @@ fun EpubReaderScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
               ) {
-                items(epubBookmarks, key = { it.id }) { bm ->
+                items(epubBookmarks, key = { it.id }, contentType = { "epub_bookmark" }) { bm ->
                   Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shape = RoundedCornerShape(12.dp),
@@ -552,7 +552,7 @@ fun EpubReaderScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
               ) {
-                items(allHighlights, key = { it.id }) { h ->
+                items(allHighlights, key = { it.id }, contentType = { "epub_highlight" }) { h ->
                   Surface(
                     color = h.highlightColor.color.copy(alpha = 0.22f),
                     shape = RoundedCornerShape(12.dp),

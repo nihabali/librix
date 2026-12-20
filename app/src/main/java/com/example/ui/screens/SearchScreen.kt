@@ -193,7 +193,11 @@ fun SearchScreen(
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
       ) {
-        items(SearchFieldScope.entries) { scope ->
+        items(
+          items = SearchFieldScope.entries,
+          key = { it.id },
+          contentType = { "scope_chip" }
+        ) { scope ->
           val selected = uiState.filter.scope == scope
           FilterChip(
             selected = selected,
@@ -391,7 +395,11 @@ fun SearchScreen(
                   }
                 }
               }
-              items(history, key = { it.query }) { entry ->
+              items(
+                items = history,
+                key = { it.query },
+                contentType = { "history_row" }
+              ) { entry ->
                 Row(
                   modifier = Modifier
                     .fillMaxWidth()
@@ -446,7 +454,11 @@ fun SearchScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp)
           ) {
-            items(uiState.results, key = { it.identifier }) { item ->
+            items(
+              items = uiState.results,
+              key = { it.identifier },
+              contentType = { "search_result_card" }
+            ) { item ->
               ArchiveItemCard(
                 item = item,
                 isFavorite = item.identifier in favoriteIds,
@@ -486,7 +498,11 @@ fun SearchScreen(
 
           Text("Media Type", style = MaterialTheme.typography.labelLarge)
           LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(MediaTypeFilter.entries) { mt ->
+            items(
+              items = MediaTypeFilter.entries,
+              key = { it.id },
+              contentType = { "media_filter_chip" }
+            ) { mt ->
               FilterChip(
                 selected = uiState.filter.mediaType == mt,
                 onClick = { viewModel.updateFilter({ it.copy(mediaType = mt) }) },

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.core.FormatUtils
 import java.io.IOException
+import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -86,34 +87,71 @@ object ArchiveUploadManager {
         }
       }
 
-      val url = "https://s3.us.archive.org/$cleanId/$fileName"
-      val httpReq = Request.Builder()
-        .url(url)
-        .header("Authorization", "LOW ${request.accessKey.trim()}:${request.secretKey.trim()}")
-        .header("x-archive-auto-make-bucket", "1")
-        .header("x-archive-meta-mediatype", request.mediaType.trim().ifBlank { "data" })
-        .header("x-archive-meta-title", request.title.trim().ifBlank { fileName })
-        .apply {
-          if (request.description.isNotBlank()) header("x-archive-meta-description", request.description.trim())
-          if (request.creator.isNotBlank()) header("x-archive-meta-creator", request.creator.trim())
-          if (request.subjects.isNotBlank()) header("x-archive-meta-subject", request.subjects.trim())
-        }
-        .put(body)
-        .build()
+      val httpReq = try {
+        buildUploadRequest(request, cleanId, fileName, body)
+      } catch (e: IllegalArgumentException) {
+        throw IOException("Invalid upload metadata or S3 key format. Please check your entries and try again.", e)
+      }
 
-      NetworkModule.downloadOkHttpClient.newCall(httpReq).execute().use { response ->
-        if (!response.isSuccessful) {
-          val errBody = response.body?.string().orEmpty().take(240)
-          throw IOException(
-            if (response.code == 403 || response.code == 401) {
-              "Invalid S3 Access/Secret keys (HTTP ${response.code}). Check archive.org/account/s3.php."
-            } else {
-              "Upload failed (HTTP ${response.code}). ${errBody.ifBlank { "" }}".trim()
-            }
-          )
+      try {
+        NetworkModule.downloadOkHttpClient.newCall(httpReq).execute().use { response ->
+          if (!response.isSuccessful) {
+            val errBody = response.body?.string().orEmpty().take(240)
+            throw IOException(
+              if (response.code == 403 || response.code == 401) {
+                "Invalid S3 Access/Secret keys (HTTP ${response.code}). Check archive.org/account/s3.php."
+              } else {
+                "Upload failed (HTTP ${response.code}). ${errBody.ifBlank { "" }}".trim()
+              }
+            )
+          }
+          cleanId
         }
-        cleanId
+      } catch (io: IOException) {
+        val msg = io.message?.takeIf { it.isNotBlank() }
+          ?: "Network error while uploading. Please check your connection and try again."
+        throw IOException(msg, io)
       }
     }
+  }
+
+  internal fun encodeMetaHeaderValue(value: String): String {
+    return "uri(" + URLEncoder.encode(value, "UTF-8").replace("+", "%20") + ")"
+  }
+
+  internal fun buildUploadRequest(
+    request: ArchiveUploadRequest,
+    cleanId: String,
+    fileName: String,
+    body: RequestBody
+  ): Request {
+    val cleanTitle = request.title
+      .replace(Regex("[\\r\\n]+"), " ")
+      .trim()
+      .ifBlank { fileName }
+    val cleanAccess = request.accessKey.replace(Regex("[\\r\\n]+"), "").trim()
+    val cleanSecret = request.secretKey.replace(Regex("[\\r\\n]+"), "").trim()
+    val cleanMediaType = request.mediaType.replace(Regex("[\\r\\n]+"), "").trim().ifBlank { "data" }
+
+    val url = "https://s3.us.archive.org/$cleanId/$fileName"
+    return Request.Builder()
+      .url(url)
+      .header("Authorization", "LOW $cleanAccess:$cleanSecret")
+      .header("x-archive-auto-make-bucket", "1")
+      .header("x-archive-meta-mediatype", cleanMediaType)
+      .header("x-archive-meta-title", encodeMetaHeaderValue(cleanTitle))
+      .apply {
+        if (request.description.isNotBlank()) {
+          header("x-archive-meta-description", encodeMetaHeaderValue(request.description.trim()))
+        }
+        if (request.creator.isNotBlank()) {
+          header("x-archive-meta-creator", encodeMetaHeaderValue(request.creator.trim()))
+        }
+        if (request.subjects.isNotBlank()) {
+          header("x-archive-meta-subject", encodeMetaHeaderValue(request.subjects.trim()))
+        }
+      }
+      .put(body)
+      .build()
   }
 }

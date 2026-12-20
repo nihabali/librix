@@ -486,11 +486,17 @@ fun LibrixAppRoot(
               navArgument("thumb") { type = NavType.StringType; defaultValue = "" }
             )
           ) { entry ->
-            val args = entry.arguments!!
+            val args = entry.arguments
+            val id = args?.getString("id").orEmpty()
+            val file = args?.getString("file").orEmpty()
+            if (args == null || id.isBlank() || file.isBlank()) {
+              LaunchedEffect(entry.id) { navController.popBackStack() }
+              return@composable
+            }
             PdfReaderScreen(
-              identifier = args.getString("id").orEmpty(),
+              identifier = id,
               itemTitle = args.getString("title").orEmpty(),
-              fileName = args.getString("file").orEmpty(),
+              fileName = file,
               localFilePath = args.getString("local")?.takeIf { it.isNotBlank() },
               thumbnailUrl = args.getString("thumb").orEmpty(),
               libraryRepository = container.libraryRepository,
@@ -509,11 +515,17 @@ fun LibrixAppRoot(
               navArgument("thumb") { type = NavType.StringType; defaultValue = "" }
             )
           ) { entry ->
-            val args = entry.arguments!!
+            val args = entry.arguments
+            val id = args?.getString("id").orEmpty()
+            val file = args?.getString("file").orEmpty()
+            if (args == null || id.isBlank() || file.isBlank()) {
+              LaunchedEffect(entry.id) { navController.popBackStack() }
+              return@composable
+            }
             EpubReaderScreen(
-              identifier = args.getString("id").orEmpty(),
+              identifier = id,
               itemTitle = args.getString("title").orEmpty(),
-              fileName = args.getString("file").orEmpty(),
+              fileName = file,
               localFilePath = args.getString("local")?.takeIf { it.isNotBlank() },
               thumbnailUrl = args.getString("thumb").orEmpty(),
               preferences = preferences,
@@ -570,13 +582,19 @@ fun LibrixAppRoot(
               navArgument("subs") { type = NavType.StringType; defaultValue = "" }
             )
           ) { entry ->
-            val args = entry.arguments!!
+            val args = entry.arguments
+            val id = args?.getString("id").orEmpty()
+            val file = args?.getString("file").orEmpty()
+            if (args == null || id.isBlank() || file.isBlank()) {
+              LaunchedEffect(entry.id) { navController.popBackStack() }
+              return@composable
+            }
             val subs = args.getString("subs").orEmpty().split("|").filter { it.isNotBlank() }
             VideoPlayerScreen(
-              identifier = args.getString("id").orEmpty(),
+              identifier = id,
               itemTitle = args.getString("title").orEmpty(),
               creator = args.getString("creator").orEmpty(),
-              fileName = args.getString("file").orEmpty(),
+              fileName = file,
               localFilePath = args.getString("local")?.takeIf { it.isNotBlank() },
               thumbnailUrl = args.getString("thumb").orEmpty(),
               subtitleFileNames = subs,
@@ -595,9 +613,14 @@ fun LibrixAppRoot(
               navArgument("title") { type = NavType.StringType }
             )
           ) { entry ->
-            val args = entry.arguments!!
+            val args = entry.arguments
+            val url = args?.getString("url").orEmpty()
+            if (args == null || url.isBlank()) {
+              LaunchedEffect(entry.id) { navController.popBackStack() }
+              return@composable
+            }
             WaybackWebViewScreen(
-              archivedUrl = args.getString("url").orEmpty(),
+              archivedUrl = url,
               title = args.getString("title").orEmpty(),
               onBack = { navController.popBackStack() }
             )

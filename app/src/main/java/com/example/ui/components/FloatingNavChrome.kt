@@ -28,7 +28,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -228,7 +227,7 @@ fun FloatingBottomNavBar(
                 .clip(CircleShape)
                 .clickable(
                   interactionSource = interaction,
-                  indication = ripple(bounded = false, radius = 32.dp)
+                  indication = null
                 ) { onSelect(item) }
                 .testTag("nav_${item.route}")
             ) {

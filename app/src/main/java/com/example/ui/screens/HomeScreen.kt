@@ -238,7 +238,11 @@ fun HomeScreen(
           contentPadding = PaddingValues(horizontal = 16.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-          items(MediaTypeFilter.entries, key = { it.id }) { cat ->
+          items(
+            items = MediaTypeFilter.entries,
+            key = { it.id },
+            contentType = { "category_chip" }
+          ) { cat ->
             FilterChip(
               selected = uiState.selectedCategory == cat,
               onClick = { viewModel.selectCategory(cat) },

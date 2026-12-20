@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
@@ -20,6 +21,7 @@ import androidx.work.WorkerParameters
 import com.example.MainActivity
 import com.example.R
 import com.example.core.FormatUtils
+import com.example.database.DownloadTaskEntity
 import com.example.database.LibrixDatabase
 import com.example.domain.model.DownloadCategory
 import com.example.domain.model.DownloadState
@@ -29,6 +31,11 @@ import com.example.settings.SettingsDataStore
 import java.io.File
 import java.io.FileInputStream
 import java.io.RandomAccessFile
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLongArray
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -36,11 +43,15 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import org.json.JSONArray
 
 class DownloadWorker(
   appContext: Context,
   params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
+
+  private class InsufficientStorageException(message: String) : Exception(message)
+  private class RemoteFileChangedException(message: String) : Exception(message)
 
   private val db = LibrixDatabase.getInstance(appContext)
   private val downloadDao = db.downloadDao()
@@ -50,61 +61,107 @@ class DownloadWorker(
 
   override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
     val taskId = inputData.getString(KEY_TASK_ID) ?: return@withContext Result.failure()
-    val task = downloadDao.getById(taskId) ?: return@withContext Result.failure()
+    val initialTask = downloadDao.getById(taskId) ?: return@withContext Result.failure()
+    var currentTask: DownloadTaskEntity = initialTask
     val prefs = settings.getCurrent()
 
-    // Ensure proxy settings are active inside background worker process
-    NetworkModule.init(
-      applicationContext,
-      ProxyConfig(
-        mode = prefs.proxyMode,
-        host = prefs.proxyHost,
-        port = prefs.proxyPort,
-        username = prefs.proxyUsername,
-        password = prefs.proxyPassword
-      )
+    // Ensure proxy settings are active without rebuilding all clients when unchanged
+    val proxyConfig = ProxyConfig(
+      mode = prefs.proxyMode,
+      host = prefs.proxyHost,
+      port = prefs.proxyPort,
+      username = prefs.proxyUsername,
+      password = prefs.proxyPassword
     )
+    if (NetworkModule.isInitialized()) {
+      NetworkModule.applyProxy(proxyConfig)
+    } else {
+      NetworkModule.init(applicationContext, proxy = proxyConfig)
+    }
 
     ensureChannel()
     if (prefs.downloadNotifications) {
       runCatching {
-        setForeground(createForegroundInfo(taskId, task.fileName, 0, task.downloadedBytes, task.totalBytes, taskId.hashCode()))
+        setForeground(createForegroundInfo(taskId, initialTask.fileName, 0, initialTask.downloadedBytes, initialTask.totalBytes, taskId.hashCode()))
       }
     }
 
-    val targetFile = File(task.localFilePath)
-    targetFile.parentFile?.mkdirs()
+    val targetFile = File(initialTask.localFilePath)
+    if (!isAllowedDownloadTarget(targetFile)) {
+      downloadDao.upsert(
+        initialTask.copy(
+          state = DownloadState.FAILED.id,
+          errorMessage = "Invalid download destination path.",
+          speedBytesPerSec = 0L,
+          etaSeconds = 0L,
+          updatedAt = System.currentTimeMillis()
+        )
+      )
+      DownloadRuntimeRegistry.remove(taskId)
+      return@withContext Result.failure()
+    }
+    val parentDir = targetFile.parentFile ?: run {
+      DownloadRuntimeRegistry.remove(taskId)
+      return@withContext Result.failure()
+    }
+    parentDir.mkdirs()
 
     var existingBytes = if (targetFile.exists()) targetFile.length() else 0L
-    if (task.totalBytes > 0 && existingBytes > task.totalBytes) {
+    if (initialTask.totalBytes > 0 && existingBytes > initialTask.totalBytes) {
       targetFile.delete()
       existingBytes = 0L
     }
 
-    return@withContext try {
-      downloadDao.upsert(
-        task.copy(
-          state = DownloadState.DOWNLOADING.id,
-          errorMessage = null,
-          updatedAt = System.currentTimeMillis()
-        )
-      )
+    val savedBytesBeforeStart = DownloadIntegrityHelper.savedDownloadedBytes(targetFile)
 
-      // Try multi-threaded Range download when threads > 1, fresh file, and known large size (> 2 MB)
+    // Pre-flight disk space check when total size is already known
+    if (initialTask.totalBytes > 0L) {
+      val remaining = (initialTask.totalBytes - savedBytesBeforeStart).coerceAtLeast(0L)
+      val spaceCheck = checkDiskSpace(parentDir, remaining)
+      if (spaceCheck is StorageCheckResult.Insufficient) {
+        downloadDao.upsert(
+          initialTask.copy(
+            downloadedBytes = savedBytesBeforeStart,
+            state = DownloadState.FAILED.id,
+            errorMessage = spaceCheck.message(),
+            speedBytesPerSec = 0L,
+            etaSeconds = 0L,
+            updatedAt = System.currentTimeMillis()
+          )
+        )
+        DownloadRuntimeRegistry.remove(taskId)
+        return@withContext Result.failure()
+      }
+    }
+
+    return@withContext try {
+      currentTask = currentTask.copy(
+        state = DownloadState.DOWNLOADING.id,
+        downloadedBytes = savedBytesBeforeStart,
+        errorMessage = null,
+        updatedAt = System.currentTimeMillis()
+      )
+      downloadDao.upsert(currentTask)
+
       val threads = prefs.downloadThreads.coerceIn(1, 4)
-      val categoryHint = DownloadCategory.classify(task.fileName.substringAfterLast('/'), task.format)
+      val categoryHint = DownloadCategory.classify(currentTask.fileName.substringAfterLast('/'), currentTask.format)
       val destHint = when {
         !prefs.downloadTreeUri.isNullOrBlank() -> "Custom Folder (${categoryHint.folderName})"
         prefs.saveToPublicDownloads -> "Downloads/Librix/${categoryHint.folderName}"
         else -> "App Private Storage"
       }
       val startedAtMs = System.currentTimeMillis()
-      var finalTotalBytes = task.totalBytes
-      var supportsRange = task.supportsRange
+      var finalTotalBytes = currentTask.totalBytes
+      var supportsRange = currentTask.supportsRange
+      var savedEtag = currentTask.etag
+      var savedLastModified = currentTask.lastModified
+      var restartedForChange = false
 
       DownloadRuntimeRegistry.update(
         DownloadLiveStats(
           taskId = taskId,
+          downloadedBytes = savedBytesBeforeStart,
+          totalBytes = finalTotalBytes,
           activeThreads = 1,
           maxThreads = threads,
           supportsRange = supportsRange,
@@ -116,174 +173,433 @@ class DownloadWorker(
         )
       )
 
-      val usedParallel = if (threads > 1 && existingBytes == 0L) {
-        val probe = probeRemoteFile(task.downloadUrl)
-        if (probe != null && probe.supportsRange && probe.contentLength > 2L * 1024L * 1024L) {
-          finalTotalBytes = probe.contentLength
-          supportsRange = true
-          downloadParallel(
-            taskId = taskId,
-            url = task.downloadUrl,
-            targetFile = targetFile,
-            totalBytes = probe.contentLength,
-            threads = threads,
-            fileName = task.fileName,
-            notifications = prefs.downloadNotifications
-          )
-        } else {
-          false
-        }
-      } else {
-        false
-      }
-
-      if (!usedParallel) {
-        val requestBuilder = Request.Builder().url(task.downloadUrl)
-        if (existingBytes > 0L) {
-          requestBuilder.header("Range", "bytes=$existingBytes-")
-        }
-
-        NetworkModule.downloadOkHttpClient.newCall(requestBuilder.build()).execute().use { response ->
-          if (!response.isSuccessful && response.code != 206) {
-            val msg = when (response.code) {
-              401, 403 -> "File access restricted on Internet Archive (HTTP ${response.code})."
-              404 -> "File not found on Internet Archive (HTTP 404)."
-              416 -> {
-                targetFile.delete()
-                "Server range mismatch; retry download."
+      while (true) {
+        try {
+          val resumableMeta = DownloadIntegrityHelper.readPartsMeta(targetFile)
+          val usedParallel = if (resumableMeta != null && existingBytes == 0L) {
+            // Resume existing parallel parts even if settings thread count changed while paused
+            finalTotalBytes = resumableMeta.totalBytes
+            supportsRange = true
+            savedEtag = resumableMeta.etag ?: savedEtag
+            savedLastModified = resumableMeta.lastModified ?: savedLastModified
+            val partAlreadyDone = DownloadIntegrityHelper.savedDownloadedBytes(targetFile)
+            val spaceForParallel = checkDiskSpace(parentDir, (finalTotalBytes - partAlreadyDone).coerceAtLeast(0L) + finalTotalBytes)
+            if (spaceForParallel is StorageCheckResult.Insufficient) {
+              // Not enough room to merge parts alongside target; verify single-stream space
+              val baseCheck = checkDiskSpace(parentDir, finalTotalBytes)
+              if (baseCheck is StorageCheckResult.Insufficient) {
+                throw InsufficientStorageException(baseCheck.message())
               }
-              else -> "Download failed with HTTP ${response.code}."
+              DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+              false
+            } else {
+              downloadParallel(
+                taskId = taskId,
+                url = currentTask.downloadUrl,
+                targetFile = targetFile,
+                totalBytes = resumableMeta.totalBytes,
+                threads = resumableMeta.threads,
+                fileName = currentTask.fileName,
+                destHint = destHint,
+                categoryLabel = categoryHint.label,
+                maxRetries = prefs.downloadMaxRetries,
+                notifications = prefs.downloadNotifications,
+                initialEtag = savedEtag,
+                initialLastModified = savedLastModified
+              )
             }
-            downloadDao.upsert(
-              task.copy(
-                state = DownloadState.FAILED.id,
-                errorMessage = msg,
-                speedBytesPerSec = 0L,
-                etaSeconds = 0L,
+          } else if (threads > 1 && existingBytes == 0L) {
+            val probe = probeRemoteFile(currentTask.downloadUrl)
+            if (probe != null && probe.contentLength > 0L) {
+              val singleCheck = checkDiskSpace(parentDir, probe.contentLength)
+              if (singleCheck is StorageCheckResult.Insufficient) {
+                throw InsufficientStorageException(singleCheck.message())
+              }
+            }
+            val canFitMerge = probe != null &&
+              checkDiskSpace(parentDir, probe.contentLength * 2L) is StorageCheckResult.Enough
+            if (probe != null && probe.supportsRange && probe.contentLength > 2L * 1024L * 1024L && canFitMerge) {
+              finalTotalBytes = probe.contentLength
+              supportsRange = true
+              savedEtag = probe.etag
+              savedLastModified = probe.lastModified
+              currentTask = currentTask.copy(
+                totalBytes = finalTotalBytes,
+                supportsRange = true,
+                etag = savedEtag,
+                lastModified = savedLastModified
+              )
+              downloadDao.updateValidators(
+                id = taskId,
+                etag = savedEtag,
+                lastModified = savedLastModified,
+                totalBytes = finalTotalBytes,
+                supportsRange = true,
                 updatedAt = System.currentTimeMillis()
               )
-            )
-            return@withContext if (prefs.autoRetryDownloads && response.code >= 500 && runAttemptCount < prefs.downloadMaxRetries) {
-              Result.retry()
+              downloadParallel(
+                taskId = taskId,
+                url = currentTask.downloadUrl,
+                targetFile = targetFile,
+                totalBytes = probe.contentLength,
+                threads = threads,
+                fileName = currentTask.fileName,
+                destHint = destHint,
+                categoryLabel = categoryHint.label,
+                maxRetries = prefs.downloadMaxRetries,
+                notifications = prefs.downloadNotifications,
+                initialEtag = savedEtag,
+                initialLastModified = savedLastModified
+              )
             } else {
-              Result.failure()
+              false
             }
+          } else {
+            false
           }
 
-          val isPartial = response.code == 206
-          val acceptRanges = response.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
-          supportsRange = isPartial || acceptRanges
-
-          if (!isPartial && existingBytes > 0L) {
-            targetFile.delete()
-            existingBytes = 0L
-          }
-
-          val body = response.body ?: throw IllegalStateException("Empty download response.")
-          val contentLength = body.contentLength()
-          finalTotalBytes = when {
-            isPartial && contentLength > 0L -> existingBytes + contentLength
-            contentLength > 0L -> contentLength
-            task.totalBytes > 0L -> task.totalBytes
-            else -> 0L
-          }
-
-          RandomAccessFile(targetFile, "rw").use { fileOut ->
-            if (isPartial) fileOut.seek(existingBytes) else fileOut.setLength(0L)
-
-            val buffer = ByteArray(32 * 1024)
-            var downloaded = existingBytes
-            var lastUiUpdateMs = System.currentTimeMillis()
-            var bytesSinceTick = 0L
-
-            body.byteStream().use { input ->
-              while (true) {
-                if (isStopped) {
-                  val current = downloadDao.getById(taskId)
-                  val targetState = if (current?.state == DownloadState.CANCELLED.id) {
-                    DownloadState.CANCELLED.id
-                  } else {
-                    DownloadState.PAUSED.id
-                  }
-                  downloadDao.upsert(
-                    task.copy(
-                      downloadedBytes = downloaded,
-                      totalBytes = finalTotalBytes,
-                      supportsRange = supportsRange,
-                      speedBytesPerSec = 0L,
-                      etaSeconds = 0L,
-                      state = targetState,
-                      updatedAt = System.currentTimeMillis()
-                    )
-                  )
-                  if (prefs.downloadNotifications && targetState == DownloadState.PAUSED.id) {
-                    postPausedNotification(taskId, task.fileName, downloaded, finalTotalBytes, taskId.hashCode())
-                  }
-                  return@withContext Result.success()
-                }
-
-                val read = input.read(buffer)
-                if (read == -1) break
-                fileOut.write(buffer, 0, read)
-                downloaded += read
-                bytesSinceTick += read
-
-                val now = System.currentTimeMillis()
-                val elapsedMs = now - lastUiUpdateMs
-                if (elapsedMs >= 500L) {
-                  val speed = (bytesSinceTick * 1000L) / elapsedMs.coerceAtLeast(1L)
-                  val remaining = if (finalTotalBytes > downloaded && speed > 0L) {
-                    (finalTotalBytes - downloaded) / speed
-                  } else 0L
-
-                  downloadDao.upsert(
-                    task.copy(
-                      downloadedBytes = downloaded,
-                      totalBytes = finalTotalBytes,
-                      supportsRange = supportsRange,
-                      speedBytesPerSec = speed,
-                      etaSeconds = remaining,
-                      state = DownloadState.DOWNLOADING.id,
-                      updatedAt = now
-                    )
-                  )
-                  DownloadRuntimeRegistry.update(
-                    DownloadLiveStats(
-                      taskId = taskId,
-                      activeThreads = 1,
-                      maxThreads = threads,
-                      supportsRange = supportsRange,
-                      retryAttempt = runAttemptCount,
-                      maxRetries = prefs.downloadMaxRetries,
-                      speedBytesPerSec = speed,
-                      etaSeconds = remaining,
-                      destinationHint = destHint,
-                      categoryLabel = categoryHint.label,
-                      startedAtMs = startedAtMs
-                    )
-                  )
-
-                  if (prefs.downloadNotifications) {
-                    val pct = if (finalTotalBytes > 0L) ((downloaded * 100) / finalTotalBytes).toInt() else -1
-                    runCatching {
-                      setForeground(createForegroundInfo(taskId, task.fileName, pct, downloaded, finalTotalBytes, taskId.hashCode()))
-                    }
-                  }
-
-                  lastUiUpdateMs = now
-                  bytesSinceTick = 0L
-                }
+          if (!usedParallel) {
+            val requestBuilder = Request.Builder().url(currentTask.downloadUrl)
+            if (existingBytes > 0L) {
+              requestBuilder.header("Range", "bytes=$existingBytes-")
+              DownloadIntegrityHelper.selectIfRangeValidator(savedEtag, savedLastModified)?.let { validator ->
+                requestBuilder.header("If-Range", validator)
               }
             }
+
+            val singleResult = NetworkModule.downloadOkHttpClient.newCall(requestBuilder.build()).execute().use { response ->
+              if (!response.isSuccessful && response.code != 206) {
+                if (response.code == 416 && !restartedForChange) {
+                  throw RemoteFileChangedException("Server range mismatch; restarting from zero.")
+                }
+                val msg = when (response.code) {
+                  401, 403 -> "File access restricted on Internet Archive (HTTP ${response.code})."
+                  404 -> "File not found on Internet Archive (HTTP 404)."
+                  416 -> {
+                    DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+                    targetFile.delete()
+                    "Server range mismatch; retry download."
+                  }
+                  else -> "Download failed with HTTP ${response.code}."
+                }
+                val permanent = response.code in listOf(401, 403, 404, 416)
+                if (permanent) {
+                  DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+                }
+                currentTask = currentTask.copy(
+                  downloadedBytes = if (targetFile.exists()) targetFile.length() else 0L,
+                  state = DownloadState.FAILED.id,
+                  errorMessage = msg,
+                  speedBytesPerSec = 0L,
+                  etaSeconds = 0L,
+                  updatedAt = System.currentTimeMillis()
+                )
+                downloadDao.upsert(currentTask)
+                DownloadRuntimeRegistry.remove(taskId)
+                return@withContext if (prefs.autoRetryDownloads && response.code >= 500 && runAttemptCount < prefs.downloadMaxRetries) {
+                  Result.retry()
+                } else {
+                  Result.failure()
+                }
+              }
+
+              val isPartial = response.code == 206
+              val responseEtag = response.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+              val responseLastModified = response.header("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
+              val responseContentRange = response.header("Content-Range")
+              val acceptRanges = response.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
+              supportsRange = isPartial || acceptRanges
+
+              if (isPartial && existingBytes > 0L) {
+                val changed = DownloadIntegrityHelper.isRemoteChanged(
+                  savedEtag = savedEtag,
+                  savedLastModified = savedLastModified,
+                  responseEtag = responseEtag,
+                  responseLastModified = responseLastModified,
+                  expectedTotalBytes = currentTask.totalBytes,
+                  responseContentRange = responseContentRange
+                )
+                if (changed) {
+                  if (!restartedForChange) {
+                    throw RemoteFileChangedException("Remote file changed since pause; restarting from zero.")
+                  }
+                  targetFile.delete()
+                  existingBytes = 0L
+                }
+              } else if (!isPartial && existingBytes > 0L) {
+                // Server returned 200 OK (e.g. If-Range validator changed or Range not supported) -> restart from 0
+                targetFile.delete()
+                existingBytes = 0L
+              }
+
+              val body = response.body ?: throw IllegalStateException("Empty download response.")
+              val contentLength = body.contentLength()
+              val rangeTotal = DownloadIntegrityHelper.parseContentRangeTotal(responseContentRange)
+              finalTotalBytes = when {
+                isPartial && rangeTotal != null -> rangeTotal
+                isPartial && contentLength > 0L -> existingBytes + contentLength
+                contentLength > 0L -> contentLength
+                currentTask.totalBytes > 0L && isPartial -> currentTask.totalBytes
+                else -> 0L
+              }
+
+              // Re-check disk space now that Content-Length is known
+              if (finalTotalBytes > 0L) {
+                val remaining = (finalTotalBytes - existingBytes).coerceAtLeast(0L)
+                val check = checkDiskSpace(parentDir, remaining)
+                if (check is StorageCheckResult.Insufficient) {
+                  throw InsufficientStorageException(check.message())
+                }
+              }
+
+              savedEtag = responseEtag ?: if (isPartial) savedEtag else null
+              savedLastModified = responseLastModified ?: if (isPartial) savedLastModified else null
+              currentTask = currentTask.copy(
+                totalBytes = finalTotalBytes,
+                supportsRange = supportsRange,
+                etag = savedEtag,
+                lastModified = savedLastModified
+              )
+              downloadDao.updateValidators(
+                id = taskId,
+                etag = savedEtag,
+                lastModified = savedLastModified,
+                totalBytes = finalTotalBytes,
+                supportsRange = supportsRange,
+                updatedAt = System.currentTimeMillis()
+              )
+
+              RandomAccessFile(targetFile, "rw").use { fileOut ->
+                if (isPartial) fileOut.seek(existingBytes) else fileOut.setLength(0L)
+
+                val buffer = ByteArray(32 * 1024)
+                var downloaded = existingBytes
+                var lastUiUpdateMs = System.currentTimeMillis()
+                var lastDbUpdateMs = lastUiUpdateMs
+                var lastNotifUpdateMs = lastUiUpdateMs
+                var bytesSinceTick = 0L
+
+                body.byteStream().use { input ->
+                  while (true) {
+                    if (isStopped) {
+                      val latest = downloadDao.getById(taskId)
+                      val isCancelled = latest?.state == DownloadState.CANCELLED.id
+                      if (isCancelled) {
+                        DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+                        targetFile.delete()
+                      }
+                      val targetState = if (isCancelled) DownloadState.CANCELLED.id else DownloadState.PAUSED.id
+                      downloadDao.upsert(
+                        currentTask.copy(
+                          downloadedBytes = if (isCancelled) 0L else downloaded,
+                          totalBytes = finalTotalBytes,
+                          supportsRange = supportsRange,
+                          speedBytesPerSec = 0L,
+                          etaSeconds = 0L,
+                          etag = if (isCancelled) null else savedEtag,
+                          lastModified = if (isCancelled) null else savedLastModified,
+                          state = targetState,
+                          updatedAt = System.currentTimeMillis()
+                        )
+                      )
+                      DownloadRuntimeRegistry.remove(taskId)
+                      if (prefs.downloadNotifications && targetState == DownloadState.PAUSED.id) {
+                        postPausedNotification(taskId, currentTask.fileName, downloaded, finalTotalBytes, taskId.hashCode())
+                      }
+                      return@withContext Result.success()
+                    }
+
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    fileOut.write(buffer, 0, read)
+                    downloaded += read
+                    bytesSinceTick += read
+
+                    val now = System.currentTimeMillis()
+                    val elapsedMs = now - lastUiUpdateMs
+                    if (elapsedMs >= DownloadIntegrityHelper.PROGRESS_UI_TICK_MS) {
+                      val speed = (bytesSinceTick * 1000L) / elapsedMs.coerceAtLeast(1L)
+                      val remaining = if (finalTotalBytes > downloaded && speed > 0L) {
+                        (finalTotalBytes - downloaded) / speed
+                      } else 0L
+
+                      DownloadRuntimeRegistry.update(
+                        DownloadLiveStats(
+                          taskId = taskId,
+                          downloadedBytes = downloaded,
+                          totalBytes = finalTotalBytes,
+                          activeThreads = 1,
+                          maxThreads = threads,
+                          supportsRange = supportsRange,
+                          retryAttempt = runAttemptCount,
+                          maxRetries = prefs.downloadMaxRetries,
+                          speedBytesPerSec = speed,
+                          etaSeconds = remaining,
+                          destinationHint = destHint,
+                          categoryLabel = categoryHint.label,
+                          startedAtMs = startedAtMs
+                        )
+                      )
+
+                      // Throttle Room progress persistence to once per 3 seconds via partial UPDATE
+                      if (now - lastDbUpdateMs >= DownloadIntegrityHelper.PROGRESS_DB_THROTTLE_MS) {
+                        downloadDao.updateProgress(
+                          id = taskId,
+                          downloadedBytes = downloaded,
+                          totalBytes = finalTotalBytes,
+                          supportsRange = supportsRange,
+                          speedBytesPerSec = speed,
+                          etaSeconds = remaining,
+                          updatedAt = now
+                        )
+                        lastDbUpdateMs = now
+                      }
+
+                      if (prefs.downloadNotifications && now - lastNotifUpdateMs >= 1_000L) {
+                        val pct = if (finalTotalBytes > 0L) ((downloaded * 100) / finalTotalBytes).toInt() else -1
+                        runCatching {
+                          setForeground(createForegroundInfo(taskId, currentTask.fileName, pct, downloaded, finalTotalBytes, taskId.hashCode()))
+                        }
+                        lastNotifUpdateMs = now
+                      }
+
+                      lastUiUpdateMs = now
+                      bytesSinceTick = 0L
+                    }
+                  }
+                }
+                // Flush final bytes to disk
+                fileOut.fd.sync()
+              }
+              true
+            }
+            if (!singleResult) return@withContext Result.failure()
           }
+          break
+        } catch (changed: RemoteFileChangedException) {
+          if (restartedForChange) throw changed
+          restartedForChange = true
+          DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+          targetFile.delete()
+          existingBytes = 0L
+          savedEtag = null
+          savedLastModified = null
+          currentTask = currentTask.copy(
+            downloadedBytes = 0L,
+            etag = null,
+            lastModified = null,
+            updatedAt = System.currentTimeMillis()
+          )
+          downloadDao.updateValidators(
+            id = taskId,
+            etag = null,
+            lastModified = null,
+            totalBytes = currentTask.totalBytes,
+            supportsRange = supportsRange,
+            updatedAt = System.currentTimeMillis()
+          )
+          downloadDao.updateProgress(
+            id = taskId,
+            downloadedBytes = 0L,
+            totalBytes = currentTask.totalBytes,
+            supportsRange = supportsRange,
+            speedBytesPerSec = 0L,
+            etaSeconds = 0L,
+            updatedAt = System.currentTimeMillis()
+          )
+          DownloadRuntimeRegistry.update(
+            DownloadLiveStats(
+              taskId = taskId,
+              downloadedBytes = 0L,
+              totalBytes = currentTask.totalBytes,
+              activeThreads = 1,
+              maxThreads = threads,
+              supportsRange = supportsRange,
+              retryAttempt = runAttemptCount,
+              maxRetries = prefs.downloadMaxRetries,
+              destinationHint = destHint,
+              categoryLabel = categoryHint.label,
+              statusMessage = "Remote file changed — restarting…",
+              startedAtMs = startedAtMs
+            )
+          )
         }
+      }
+
+      // Post-download integrity verification (SHA-1 or MD5 from metadata when available)
+      val finalBytes = targetFile.length()
+      DownloadRuntimeRegistry.update(
+        DownloadLiveStats(
+          taskId = taskId,
+          downloadedBytes = finalBytes,
+          totalBytes = if (finalTotalBytes > 0L) finalTotalBytes else finalBytes,
+          activeThreads = 0,
+          maxThreads = threads,
+          supportsRange = supportsRange,
+          retryAttempt = runAttemptCount,
+          maxRetries = prefs.downloadMaxRetries,
+          destinationHint = destHint,
+          categoryLabel = categoryHint.label,
+          statusMessage = "Verifying file integrity…",
+          startedAtMs = startedAtMs
+        )
+      )
+
+      var expectedMd5 = currentTask.expectedMd5
+      var expectedSha1 = currentTask.expectedSha1
+      if (expectedMd5.isNullOrBlank() && expectedSha1.isNullOrBlank()) {
+        val fetched = fetchFileChecksums(currentTask.identifier, currentTask.fileName)
+        if (fetched != null) {
+          expectedMd5 = fetched.first
+          expectedSha1 = fetched.second
+          downloadDao.updateExpectedChecksums(taskId, expectedMd5, expectedSha1)
+        }
+      }
+
+      when (val checksumResult = DownloadIntegrityHelper.verifyFileChecksum(targetFile, expectedMd5, expectedSha1, shouldStop = { isStopped })) {
+        is ChecksumResult.Mismatch -> {
+          DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+          targetFile.delete()
+          downloadDao.upsert(
+            currentTask.copy(
+              downloadedBytes = 0L,
+              totalBytes = if (finalTotalBytes > 0L) finalTotalBytes else finalBytes,
+              speedBytesPerSec = 0L,
+              etaSeconds = 0L,
+              etag = null,
+              lastModified = null,
+              expectedMd5 = expectedMd5,
+              expectedSha1 = expectedSha1,
+              state = DownloadState.FAILED.id,
+              errorMessage = "Verification failed (${checksumResult.algorithm} mismatch). Corrupted file deleted.",
+              updatedAt = System.currentTimeMillis()
+            )
+          )
+          DownloadRuntimeRegistry.remove(taskId)
+          return@withContext Result.failure()
+        }
+        ChecksumResult.Cancelled -> {
+          downloadDao.upsert(
+            currentTask.copy(
+              downloadedBytes = finalBytes,
+              totalBytes = if (finalTotalBytes > 0L) finalTotalBytes else finalBytes,
+              speedBytesPerSec = 0L,
+              etaSeconds = 0L,
+              state = DownloadState.PAUSED.id,
+              updatedAt = System.currentTimeMillis()
+            )
+          )
+          DownloadRuntimeRegistry.remove(taskId)
+          return@withContext Result.success()
+        }
+        is ChecksumResult.Verified, ChecksumResult.Skipped -> Unit
       }
 
       // Export outside app private storage:
       // 1) Custom SAF folder selected by user (with categorized subfolder), OR
       // 2) Public Downloads/Librix/<Category> via MediaStore (Android 10+)
-      val shortName = FormatUtils.sanitizeFileName(task.fileName.substringAfterLast('/'))
-      val category = DownloadCategory.classify(shortName, task.format)
+      val shortName = FormatUtils.sanitizeFileName(currentTask.fileName.substringAfterLast('/'))
+      val category = DownloadCategory.classify(shortName, currentTask.format)
       val mimeType = guessMimeType(shortName)
 
       val exportedUri: String? = when {
@@ -296,15 +612,16 @@ class DownloadWorker(
         else -> null
       }
 
-      val finalBytes = targetFile.length()
       downloadDao.upsert(
-        task.copy(
+        currentTask.copy(
           downloadedBytes = finalBytes,
           totalBytes = if (finalTotalBytes > 0L) finalTotalBytes else finalBytes,
           safUri = exportedUri,
           supportsRange = supportsRange,
           speedBytesPerSec = 0L,
           etaSeconds = 0L,
+          expectedMd5 = expectedMd5,
+          expectedSha1 = expectedSha1,
           state = DownloadState.COMPLETED.id,
           errorMessage = null,
           updatedAt = System.currentTimeMillis()
@@ -313,15 +630,34 @@ class DownloadWorker(
       DownloadRuntimeRegistry.remove(taskId)
       if (prefs.downloadNotifications) {
         notificationManager.cancel(taskId.hashCode() + 20000)
-        postCompletionNotification(task.fileName, taskId.hashCode())
+        postCompletionNotification(currentTask.fileName, taskId.hashCode())
       }
       Result.success()
+    } catch (storageEx: InsufficientStorageException) {
+      val current = downloadDao.getById(taskId) ?: currentTask
+      downloadDao.upsert(
+        current.copy(
+          downloadedBytes = DownloadIntegrityHelper.savedDownloadedBytes(targetFile),
+          speedBytesPerSec = 0L,
+          etaSeconds = 0L,
+          state = DownloadState.FAILED.id,
+          errorMessage = storageEx.message ?: "Not enough storage space.",
+          updatedAt = System.currentTimeMillis()
+        )
+      )
+      DownloadRuntimeRegistry.remove(taskId)
+      Result.failure()
     } catch (ce: CancellationException) {
       val current = downloadDao.getById(taskId)
-      if (current != null && current.state == DownloadState.DOWNLOADING.id) {
+      if (current != null && current.state == DownloadState.CANCELLED.id) {
+        DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+        targetFile.delete()
+      } else if (current != null && current.state == DownloadState.DOWNLOADING.id) {
+        // Keep .partN files & .parts.meta consistently on pause so resuming picks up every chunk
+        val saved = DownloadIntegrityHelper.savedDownloadedBytes(targetFile)
         downloadDao.upsert(
           current.copy(
-            downloadedBytes = if (targetFile.exists()) targetFile.length() else current.downloadedBytes,
+            downloadedBytes = saved.takeIf { it > 0L } ?: current.downloadedBytes,
             speedBytesPerSec = 0L,
             etaSeconds = 0L,
             state = DownloadState.PAUSED.id,
@@ -329,12 +665,19 @@ class DownloadWorker(
           )
         )
       }
+      DownloadRuntimeRegistry.remove(taskId)
       throw ce
     } catch (t: Throwable) {
-      val current = downloadDao.getById(taskId) ?: task
+      val current = downloadDao.getById(taskId) ?: currentTask
+      val willRetry = prefs.autoRetryDownloads && runAttemptCount < prefs.downloadMaxRetries
+      if (!willRetry) {
+        // Permanent failure: keep single-stream partial file if resumable, or clean up parallel parts consistently
+        DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+      }
+      val saved = DownloadIntegrityHelper.savedDownloadedBytes(targetFile)
       downloadDao.upsert(
         current.copy(
-          downloadedBytes = if (targetFile.exists()) targetFile.length() else current.downloadedBytes,
+          downloadedBytes = saved,
           speedBytesPerSec = 0L,
           etaSeconds = 0L,
           state = DownloadState.FAILED.id,
@@ -342,15 +685,25 @@ class DownloadWorker(
           updatedAt = System.currentTimeMillis()
         )
       )
-      if (prefs.autoRetryDownloads && runAttemptCount < prefs.downloadMaxRetries) {
-        Result.retry()
-      } else {
-        Result.failure()
-      }
+      DownloadRuntimeRegistry.remove(taskId)
+      if (willRetry) Result.retry() else Result.failure()
     }
   }
 
-  private data class ProbeResult(val contentLength: Long, val supportsRange: Boolean)
+  private fun checkDiskSpace(dir: File, requiredBytes: Long): StorageCheckResult {
+    return runCatching {
+      val target = if (dir.exists()) dir else (dir.parentFile ?: applicationContext.filesDir)
+      val stat = StatFs(target.absolutePath)
+      DownloadIntegrityHelper.checkStorageSpace(requiredBytes, stat.availableBytes)
+    }.getOrElse { StorageCheckResult.Enough }
+  }
+
+  private data class ProbeResult(
+    val contentLength: Long,
+    val supportsRange: Boolean,
+    val etag: String?,
+    val lastModified: String?
+  )
 
   private fun probeRemoteFile(url: String): ProbeResult? {
     return runCatching {
@@ -359,7 +712,36 @@ class DownloadWorker(
         if (!res.isSuccessful) return@runCatching null
         val len = res.header("Content-Length")?.toLongOrNull() ?: -1L
         val accepts = res.header("Accept-Ranges")?.equals("bytes", ignoreCase = true) == true
-        ProbeResult(len, accepts)
+        val etag = res.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+        val lastModified = res.header("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
+        ProbeResult(len, accepts, etag, lastModified)
+      }
+    }.getOrNull()
+  }
+
+  private fun fetchFileChecksums(identifier: String, fileName: String): Pair<String?, String?>? {
+    return runCatching {
+      val encodedId = URLEncoder.encode(identifier, "UTF-8").replace("+", "%20")
+      val url = "https://archive.org/metadata/$encodedId/files"
+      if (!FormatUtils.isAllowedArchiveDownloadUrl(url)) return@runCatching null
+      val client = NetworkModule.okHttpClient.newBuilder()
+        .callTimeout(15, TimeUnit.SECONDS)
+        .build()
+      val req = Request.Builder().url(url).get().build()
+      client.newCall(req).execute().use { res ->
+        if (!res.isSuccessful) return@runCatching null
+        val raw = res.body?.string() ?: return@runCatching null
+        val array = org.json.JSONObject(raw).optJSONArray("result") ?: JSONArray()
+        for (i in 0 until array.length()) {
+          val obj = array.optJSONObject(i) ?: continue
+          if (obj.optString("name") == fileName) {
+            val md5 = obj.optString("md5").takeIf { it.isNotBlank() }
+            val sha1 = obj.optString("sha1").takeIf { it.isNotBlank() }
+            if (md5 != null || sha1 != null) return@runCatching (md5 to sha1)
+            return@runCatching null
+          }
+        }
+        null
       }
     }.getOrNull()
   }
@@ -371,31 +753,106 @@ class DownloadWorker(
     totalBytes: Long,
     threads: Int,
     fileName: String,
-    notifications: Boolean
+    destHint: String,
+    categoryLabel: String,
+    maxRetries: Int,
+    notifications: Boolean,
+    initialEtag: String?,
+    initialLastModified: String?
   ): Boolean = coroutineScope {
-    val chunkSize = totalBytes / threads
     val partFiles = (0 until threads).map { idx ->
-      File(targetFile.parentFile, "${targetFile.name}.part$idx")
+      DownloadIntegrityHelper.partFile(targetFile, idx)
     }
-    val progressBytes = java.util.concurrent.atomic.AtomicLongArray(threads)
+    val mergeTemp = DownloadIntegrityHelper.mergeTempFile(targetFile)
+    if (partFiles.any { !isAllowedDownloadTarget(it) } || !isAllowedDownloadTarget(mergeTemp)) {
+      return@coroutineScope false
+    }
+
+    val effectiveEtagRef = AtomicReference(initialEtag)
+    val effectiveLastModifiedRef = AtomicReference(initialLastModified)
+    DownloadIntegrityHelper.writePartsMeta(
+      targetFile,
+      ParallelPartsMeta(
+        totalBytes = totalBytes,
+        threads = threads,
+        etag = effectiveEtagRef.get(),
+        lastModified = effectiveLastModifiedRef.get()
+      )
+    )
+
+    val progressBytes = AtomicLongArray(threads)
     val startMs = System.currentTimeMillis()
-    var lastTickMs = startMs
+    val lastUiTickMs = AtomicLong(startMs)
+    val lastDbWriteMs = AtomicLong(startMs)
+    val lastNotifMs = AtomicLong(startMs)
+
+    // Pre-seed progress from existing .partN files when resuming
+    var preExistingTotal = 0L
+    for (idx in 0 until threads) {
+      val (start, end) = DownloadIntegrityHelper.expectedPartRange(totalBytes, threads, idx)
+      val expectedLen = end - start + 1
+      val part = partFiles[idx]
+      var len = if (part.exists() && part.isFile) part.length() else 0L
+      if (len > expectedLen) {
+        part.delete()
+        len = 0L
+      }
+      progressBytes.set(idx, len)
+      preExistingTotal += len
+    }
+    val bytesAtRunStart = preExistingTotal
+
+    val ifRangeValidator = DownloadIntegrityHelper.selectIfRangeValidator(
+      effectiveEtagRef.get(),
+      effectiveLastModifiedRef.get()
+    )
 
     val jobs = (0 until threads).map { idx ->
-      val start = idx * chunkSize
-      val end = if (idx == threads - 1) totalBytes - 1 else (start + chunkSize - 1)
+      val (chunkStart, chunkEnd) = DownloadIntegrityHelper.expectedPartRange(totalBytes, threads, idx)
+      val expectedLen = chunkEnd - chunkStart + 1
       val part = partFiles[idx]
+      val existingLen = progressBytes.get(idx)
+
       async(Dispatchers.IO) {
-        val req = Request.Builder()
+        if (existingLen >= expectedLen) return@async
+
+        val reqBuilder = Request.Builder()
           .url(url)
-          .header("Range", "bytes=$start-$end")
-          .build()
-        NetworkModule.downloadOkHttpClient.newCall(req).execute().use { res ->
-          if (res.code != 206) throw IllegalStateException("Range rejected")
+          .header("Range", "bytes=${chunkStart + existingLen}-$chunkEnd")
+        if (existingLen > 0L && ifRangeValidator != null) {
+          reqBuilder.header("If-Range", ifRangeValidator)
+        }
+
+        NetworkModule.downloadOkHttpClient.newCall(reqBuilder.build()).execute().use { res ->
+          if (res.code == 200 || res.code == 416) {
+            throw RemoteFileChangedException("Range rejected or remote file changed (HTTP ${res.code})")
+          }
+          if (res.code != 206) {
+            throw IllegalStateException("Chunk request failed with HTTP ${res.code}")
+          }
+
+          val resEtag = res.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+          val resLastModified = res.header("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
+          val resContentRange = res.header("Content-Range")
+          if (DownloadIntegrityHelper.isRemoteChanged(
+              savedEtag = effectiveEtagRef.get(),
+              savedLastModified = effectiveLastModifiedRef.get(),
+              responseEtag = resEtag,
+              responseLastModified = resLastModified,
+              expectedTotalBytes = totalBytes,
+              responseContentRange = resContentRange
+            )
+          ) {
+            throw RemoteFileChangedException("Remote file validator changed mid-resume")
+          }
+          if (resEtag != null) effectiveEtagRef.compareAndSet(null, resEtag)
+          if (resLastModified != null) effectiveLastModifiedRef.compareAndSet(null, resLastModified)
+
           val body = res.body ?: throw IllegalStateException("Empty chunk")
-          part.outputStream().use { out ->
+          RandomAccessFile(part, "rw").use { out ->
+            out.seek(existingLen)
             val buf = ByteArray(32 * 1024)
-            var written = 0L
+            var written = existingLen
             body.byteStream().use { input ->
               while (true) {
                 if (isStopped) throw CancellationException("Download stopped")
@@ -406,46 +863,57 @@ class DownloadWorker(
                 progressBytes.set(idx, written)
 
                 val now = System.currentTimeMillis()
-                if (idx == 0 && now - lastTickMs >= 550L) {
-                  lastTickMs = now
+                val prevUi = lastUiTickMs.get()
+                if (now - prevUi >= DownloadIntegrityHelper.PROGRESS_UI_TICK_MS &&
+                  lastUiTickMs.compareAndSet(prevUi, now)
+                ) {
                   var totalDownloaded = 0L
-                  for (i in 0 until threads) totalDownloaded += progressBytes.get(i)
-                  val elapsedSec = ((now - startMs) / 1000.0).coerceAtLeast(0.5)
-                  val speed = (totalDownloaded / elapsedSec).toLong()
-                  val eta = if (speed > 0L) (totalBytes - totalDownloaded).coerceAtLeast(0L) / speed else 0L
-                  val current = downloadDao.getById(taskId)
-                  if (current != null) {
-                    downloadDao.upsert(
-                      current.copy(
-                        downloadedBytes = totalDownloaded,
-                        totalBytes = totalBytes,
-                        supportsRange = true,
-                        speedBytesPerSec = speed,
-                        etaSeconds = eta,
-                        state = DownloadState.DOWNLOADING.id,
-                        updatedAt = now
-                      )
-                    )
-                  }
                   var activeCount = 0
-                  val perChunk = totalBytes / threads
                   for (i in 0 until threads) {
-                    if (progressBytes.get(i) < perChunk) activeCount++
+                    val (s, e) = DownloadIntegrityHelper.expectedPartRange(totalBytes, threads, i)
+                    val len = progressBytes.get(i)
+                    totalDownloaded += len
+                    if (len < (e - s + 1)) activeCount++
                   }
+                  val elapsedSec = ((now - startMs) / 1000.0).coerceAtLeast(0.5)
+                  val speed = ((totalDownloaded - bytesAtRunStart).coerceAtLeast(0L) / elapsedSec).toLong()
+                  val eta = if (speed > 0L) (totalBytes - totalDownloaded).coerceAtLeast(0L) / speed else 0L
+
                   DownloadRuntimeRegistry.update(
                     DownloadLiveStats(
                       taskId = taskId,
+                      downloadedBytes = totalDownloaded,
+                      totalBytes = totalBytes,
                       activeThreads = activeCount.coerceAtLeast(1),
                       maxThreads = threads,
                       supportsRange = true,
                       retryAttempt = runAttemptCount,
+                      maxRetries = maxRetries,
                       speedBytesPerSec = speed,
                       etaSeconds = eta,
-                      categoryLabel = DownloadCategory.classify(fileName.substringAfterLast('/'), "").label,
+                      destinationHint = destHint,
+                      categoryLabel = categoryLabel,
                       startedAtMs = startMs
                     )
                   )
-                  if (notifications) {
+
+                  val prevDb = lastDbWriteMs.get()
+                  if (now - prevDb >= DownloadIntegrityHelper.PROGRESS_DB_THROTTLE_MS &&
+                    lastDbWriteMs.compareAndSet(prevDb, now)
+                  ) {
+                    downloadDao.updateProgress(
+                      id = taskId,
+                      downloadedBytes = totalDownloaded,
+                      totalBytes = totalBytes,
+                      supportsRange = true,
+                      speedBytesPerSec = speed,
+                      etaSeconds = eta,
+                      updatedAt = now
+                    )
+                  }
+
+                  val prevNotif = lastNotifMs.get()
+                  if (notifications && now - prevNotif >= 1_000L && lastNotifMs.compareAndSet(prevNotif, now)) {
                     val pct = ((totalDownloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
                     runCatching {
                       setForeground(createForegroundInfo(taskId, fileName, pct, totalDownloaded, totalBytes, taskId.hashCode()))
@@ -454,26 +922,60 @@ class DownloadWorker(
                 }
               }
             }
+            out.fd.sync()
           }
         }
       }
     }
 
-    val ok = runCatching {
+    try {
       jobs.awaitAll()
-      targetFile.outputStream().use { out ->
-        partFiles.forEach { part ->
-          FileInputStream(part).use { it.copyTo(out) }
-          part.delete()
+      // Verify all chunks are exact expected size before merging
+      for (idx in 0 until threads) {
+        val (s, e) = DownloadIntegrityHelper.expectedPartRange(totalBytes, threads, idx)
+        val expectedLen = e - s + 1
+        if (!partFiles[idx].exists() || partFiles[idx].length() != expectedLen) {
+          throw IllegalStateException("Incomplete chunk $idx before merge")
         }
       }
+      DownloadRuntimeRegistry.update(
+        DownloadLiveStats(
+          taskId = taskId,
+          downloadedBytes = totalBytes,
+          totalBytes = totalBytes,
+          activeThreads = 0,
+          maxThreads = threads,
+          supportsRange = true,
+          retryAttempt = runAttemptCount,
+          maxRetries = maxRetries,
+          destinationHint = destHint,
+          categoryLabel = categoryLabel,
+          statusMessage = "Merging downloaded parts…",
+          startedAtMs = startMs
+        )
+      )
+      val merged = DownloadIntegrityHelper.atomicMergeParts(
+        partFiles = partFiles,
+        tempFile = mergeTemp,
+        targetFile = targetFile,
+        expectedTotalBytes = totalBytes
+      )
+      if (!merged) {
+        throw IllegalStateException("Failed to merge downloaded parts.")
+      }
+      DownloadIntegrityHelper.deletePartArtifacts(targetFile)
       true
-    }.getOrElse { err ->
-      partFiles.forEach { it.delete() }
-      if (err is CancellationException) throw err
-      false
+    } catch (ce: CancellationException) {
+      // Keep .partN and .parts.meta intact so pause/stop can resume cleanly
+      throw ce
+    } catch (changed: RemoteFileChangedException) {
+      DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+      throw changed
+    } catch (err: Throwable) {
+      // Keep .partN and .parts.meta on transient failure so retry resumes cleanly;
+      // permanent failure cleanup is handled by caller.
+      throw err
     }
-    ok
   }
 
   private fun guessMimeType(fileName: String): String {
@@ -510,6 +1012,7 @@ class DownloadWorker(
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), subPath)
         dir.mkdirs()
         val dest = File(dir, displayName)
+        if (!FormatUtils.isFileInsideDirectory(dest, dir)) return@runCatching null
         FileInputStream(sourceFile).use { input ->
           dest.outputStream().use { out -> input.copyTo(out) }
         }
@@ -665,6 +1168,13 @@ class DownloadWorker(
       .setAutoCancel(true)
       .build()
     notificationManager.notify(notificationId + 10000, notification)
+  }
+
+  private fun isAllowedDownloadTarget(file: File): Boolean {
+    val internalDir = File(applicationContext.filesDir, "downloads")
+    if (FormatUtils.isFileInsideDirectory(file, internalDir)) return true
+    val externalDir = applicationContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+    return externalDir != null && FormatUtils.isFileInsideDirectory(file, externalDir)
   }
 
   companion object {
