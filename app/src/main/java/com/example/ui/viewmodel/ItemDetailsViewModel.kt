@@ -2,6 +2,7 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.authentication.ArchiveAuthManager
 import com.example.core.AppResult
 import com.example.database.DownloadTaskEntity
 import com.example.domain.model.ArchiveFile
@@ -23,7 +24,8 @@ class ItemDetailsViewModel(
   private val identifier: String,
   private val archiveRepository: ArchiveRepository,
   private val libraryRepository: LibraryRepository,
-  private val downloadManager: DownloadManagerController
+  private val downloadManager: DownloadManagerController,
+  private val authManager: ArchiveAuthManager? = null
 ) : ViewModel() {
 
   private val _metadataState = MutableStateFlow<AppResult<ItemMetadata>>(AppResult.Loading)
@@ -34,6 +36,10 @@ class ItemDetailsViewModel(
 
   val collections: StateFlow<List<CollectionSummary>> = libraryRepository.collections
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+  val isSignedIn: StateFlow<Boolean> = (authManager?.account?.map { it.isSignedIn }
+    ?: MutableStateFlow(false))
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), authManager?.account?.value?.isSignedIn == true)
 
   val itemDownloads: StateFlow<Map<String, DownloadTaskEntity>> = libraryRepository.allDownloads
     .map { list -> list.filter { it.identifier == identifier }.associateBy { it.fileName } }
@@ -95,7 +101,8 @@ class ItemDetailsViewModel(
 
   fun startDownload(file: ArchiveFile) {
     val meta = (_metadataState.value as? AppResult.Success)?.data ?: return
-    if (meta.isRestricted || meta.isDark) return
+    if (meta.isDark) return
+    if ((meta.isRestricted || file.isPrivate) && !isSignedIn.value) return
     viewModelScope.launch {
       downloadManager.enqueueDownload(
         identifier = meta.identifier,

@@ -1,6 +1,7 @@
 package com.example.network
 
 import android.content.Context
+import com.example.core.FormatUtils
 import com.example.domain.model.ProxyMode
 import java.io.File
 import java.io.IOException
@@ -62,6 +63,9 @@ object NetworkModule {
   @Volatile
   private var currentHttpCacheLimitMb: Int = 32
 
+  @Volatile
+  private var cookieHeaderProvider: (() -> String?)? = null
+
   val okHttpClient: OkHttpClient
     get() = apiClientInstance
 
@@ -73,12 +77,18 @@ object NetworkModule {
 
   fun isInitialized(): Boolean = httpCache != null
 
+  fun setCookieHeaderProvider(provider: (() -> String?)?) {
+    cookieHeaderProvider = provider
+  }
+
   fun init(
     context: Context,
     proxy: ProxyConfig = ProxyConfig(),
     dnsConfig: DnsConfig = DnsConfig(),
-    httpCacheLimitMb: Int = 32
+    httpCacheLimitMb: Int = 32,
+    cookieHeaderProvider: (() -> String?)? = this.cookieHeaderProvider
   ) {
+    this.cookieHeaderProvider = cookieHeaderProvider
     val dir = File(context.applicationContext.cacheDir, "http_cache")
     if (!dir.exists()) dir.mkdirs()
     cacheDir = dir
@@ -224,6 +234,27 @@ object NetworkModule {
     }
   }
 
+  internal class ArchiveCookieInterceptor(
+    private val providerRef: () -> (() -> String?)?
+  ) : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+      val request = chain.request()
+      val url = request.url
+      val isHttpsArchive = url.isHttps &&
+        url.port == 443 &&
+        url.username.isEmpty() &&
+        url.password.isEmpty() &&
+        FormatUtils.isArchiveHost(url.host)
+      if (isHttpsArchive && request.header("Cookie").isNullOrBlank()) {
+        val cookie = providerRef()?.invoke()?.trim()
+        if (!cookie.isNullOrBlank()) {
+          return chain.proceed(request.newBuilder().header("Cookie", cookie).build())
+        }
+      }
+      return chain.proceed(request)
+    }
+  }
+
   private class FastCacheNetworkInterceptor(
     private val enabledProvider: () -> Boolean
   ) : Interceptor {
@@ -233,12 +264,17 @@ object NetworkModule {
       val url = request.url
       if (enabledProvider() && response.isSuccessful && isCacheableArchiveGet(request.method, url.host, url.encodedPath)) {
         val cc = response.header("Cache-Control").orEmpty()
+        val hasCookie = !request.header("Cookie").isNullOrBlank()
+        if (hasCookie && cc.contains("no-store", ignoreCase = true)) {
+          return response
+        }
         val maxAgeMatch = Regex("max-age=(\\d+)", RegexOption.IGNORE_CASE).find(cc)
         val existingMaxAge = maxAgeMatch?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         if (existingMaxAge < 180) {
+          val cacheHeader = if (hasCookie) "private, max-age=180" else "public, max-age=180"
           return response.newBuilder()
             .removeHeader("Pragma")
-            .header("Cache-Control", "public, max-age=180")
+            .header("Cache-Control", cacheHeader)
             .build()
         }
       }
@@ -317,6 +353,7 @@ object NetworkModule {
       .applyProxyConfig(proxyConfig)
       .addInterceptor(FastCacheFallbackInterceptor { currentDnsConfig.fastCacheMode })
       .addInterceptor(ArchiveRateLimitInterceptor())
+      .addNetworkInterceptor(ArchiveCookieInterceptor { cookieHeaderProvider })
       .addNetworkInterceptor(FastCacheNetworkInterceptor { currentDnsConfig.fastCacheMode })
       .build()
   }
@@ -348,6 +385,7 @@ object NetworkModule {
           .build()
         chain.proceed(req)
       }
+      .addNetworkInterceptor(ArchiveCookieInterceptor { cookieHeaderProvider })
       .build()
   }
 
@@ -373,6 +411,7 @@ object NetworkModule {
           .build()
         chain.proceed(req)
       }
+      .addNetworkInterceptor(ArchiveCookieInterceptor { cookieHeaderProvider })
       .build()
   }
 

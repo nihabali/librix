@@ -96,6 +96,15 @@ object FormatUtils {
   }
 
   /**
+   * Returns true only when [host] is archive.org or a valid subdomain of archive.org.
+   */
+  fun isArchiveHost(host: String): Boolean {
+    val normalized = host.trim().lowercase(Locale.US).trimEnd('.')
+    if (normalized.isEmpty() || !normalized.matches(Regex("^[a-z0-9.-]+$"))) return false
+    return normalized == "archive.org" || normalized.endsWith(".archive.org")
+  }
+
+  /**
    * Returns true only when [raw] is a valid HTTPS URL pointing to archive.org
    * or a subdomain of archive.org (without userinfo or unexpected ports).
    */
@@ -109,9 +118,8 @@ object FormatUtils {
       if (uri.userInfo != null) return@runCatching false
       val port = uri.port
       if (port != -1 && port != 443) return@runCatching false
-      val host = uri.host?.lowercase(Locale.US)?.trimEnd('.') ?: return@runCatching false
-      if (host.isEmpty() || !host.matches(Regex("^[a-z0-9.-]+$"))) return@runCatching false
-      host == "archive.org" || host.endsWith(".archive.org")
+      val host = uri.host ?: return@runCatching false
+      isArchiveHost(host)
     }.getOrDefault(false)
   }
 

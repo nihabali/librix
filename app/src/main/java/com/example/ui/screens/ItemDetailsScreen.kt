@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -112,6 +113,7 @@ fun ItemDetailsScreen(
   val metaState by viewModel.metadataState.collectAsStateWithLifecycle()
   val isFavorite by viewModel.isFavorite.collectAsStateWithLifecycle()
   val collections by viewModel.collections.collectAsStateWithLifecycle()
+  val isSignedIn by viewModel.isSignedIn.collectAsStateWithLifecycle()
   val downloadsMap by viewModel.itemDownloads.collectAsStateWithLifecycle()
   val liveStatsMap by DownloadRuntimeRegistry.stats.collectAsStateWithLifecycle()
 
@@ -190,7 +192,12 @@ fun ItemDetailsScreen(
         val audioFiles = meta.files.filter { it.isAudio }
         val videoFiles = meta.files.filter { it.isVideo }
         val subtitleFiles = meta.files.filter { it.isSubtitle }
-        val downloadableFiles = meta.files.filter { !it.isPrivate && it.sizeBytes >= 0 }
+        val hasPrivateFiles = meta.files.any { it.isPrivate }
+        val isCdlLendingBook = meta.isRestricted && meta.collections.any {
+          it.equals("inlibrary", ignoreCase = true) || it.equals("printdisabled", ignoreCase = true)
+        }
+        val canAccessRestricted = !meta.isDark && (!meta.isRestricted || isSignedIn)
+        val downloadableFiles = meta.files.filter { (!it.isPrivate || isSignedIn) && it.sizeBytes >= 0 }
 
         val localFilesMap: Map<String, File> = downloadsMap.mapNotNull { (name, task) ->
           val f = File(task.localFilePath)
@@ -266,11 +273,21 @@ fun ItemDetailsScreen(
             }
           }
 
-          // Restricted / Dark Warning
-          if (meta.isRestricted || meta.isDark) {
+          // Restricted / CDL / Account-gated / Dark Notice
+          if (meta.isDark || meta.isRestricted || hasPrivateFiles) {
             item {
+              val containerColor = if (meta.isDark) {
+                MaterialTheme.colorScheme.errorContainer
+              } else {
+                MaterialTheme.colorScheme.secondaryContainer
+              }
+              val contentColor = if (meta.isDark) {
+                MaterialTheme.colorScheme.onErrorContainer
+              } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+              }
               Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                colors = CardDefaults.cardColors(containerColor = containerColor)
               ) {
                 Row(
                   modifier = Modifier.padding(14.dp),
@@ -279,17 +296,22 @@ fun ItemDetailsScreen(
                   Icon(
                     imageVector = Icons.Default.Lock,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer
+                    tint = contentColor
                   )
                   Spacer(Modifier.width(10.dp))
                   Text(
-                    text = if (meta.isDark) {
-                      "This item is currently unavailable (dark) on Internet Archive."
-                    } else {
-                      "This item is borrow-restricted on Internet Archive. Open on Internet Archive to check borrowing availability."
+                    text = when {
+                      meta.isDark ->
+                        "This item is currently unavailable (dark) on Internet Archive."
+                      isCdlLendingBook ->
+                        "Borrowable lending book (CDL): DRM-protected copies can be borrowed on archive.org in your browser. Any non-DRM login-gated files can be streamed or downloaded once signed in."
+                      isSignedIn ->
+                        "Account-gated files detected. Librix will attach your Internet Archive session when streaming or downloading."
+                      else ->
+                        "Some files require an Internet Archive account. Sign in to stream or download login-gated files, or open on archive.org in your browser."
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer
+                    color = contentColor
                   )
                 }
               }
@@ -298,9 +320,9 @@ fun ItemDetailsScreen(
 
           // Compact, balanced primary + secondary actions
           item {
-            val hasPrimaryMedia = !meta.isRestricted && !meta.isDark &&
+            val hasPrimaryMedia = canAccessRestricted &&
               (readableEpubs.isNotEmpty() || readablePdfs.isNotEmpty() || audioFiles.isNotEmpty() || videoFiles.isNotEmpty())
-            val hasDownload = !meta.isRestricted && !meta.isDark && downloadableFiles.isNotEmpty()
+            val hasDownload = canAccessRestricted && downloadableFiles.isNotEmpty()
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
               if (hasPrimaryMedia || hasDownload) {
@@ -309,7 +331,7 @@ fun ItemDetailsScreen(
                   horizontalArrangement = Arrangement.spacedBy(8.dp),
                   verticalAlignment = Alignment.CenterVertically
                 ) {
-                  if (!meta.isRestricted && !meta.isDark) {
+                  if (canAccessRestricted) {
                     val primaryWeight = if (hasDownload) 1f else 1f
                     when {
                       readableEpubs.isNotEmpty() || readablePdfs.isNotEmpty() -> {
@@ -380,7 +402,7 @@ fun ItemDetailsScreen(
                 // If item contains secondary playable media alongside the primary one (e.g., book + audio)
                 val showExtraAudio = (readableEpubs.isNotEmpty() || readablePdfs.isNotEmpty() || videoFiles.isNotEmpty()) && audioFiles.isNotEmpty()
                 val showExtraVideo = (readableEpubs.isNotEmpty() || readablePdfs.isNotEmpty()) && videoFiles.isNotEmpty()
-                if (!meta.isRestricted && !meta.isDark && (showExtraAudio || showExtraVideo)) {
+                if (canAccessRestricted && (showExtraAudio || showExtraVideo)) {
                   Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -556,11 +578,11 @@ fun ItemDetailsScreen(
             }
           } else {
             val visibleReviews = if (reviewsExpanded) meta.reviews else meta.reviews.take(5)
-            items(
+            itemsIndexed(
               items = visibleReviews,
-              key = { r -> "rev_${r.reviewer}_${r.date}_${r.title.hashCode()}_${r.body.hashCode()}" },
-              contentType = { "review_card" }
-            ) { review ->
+              key = { idx, r -> "rev_${idx}_${r.reviewer}_${r.date}" },
+              contentType = { _, _ -> "review_card" }
+            ) { _, review ->
               ReviewCard(review = review)
             }
             if (meta.reviews.size > 5) {
@@ -658,6 +680,7 @@ fun ItemDetailsScreen(
                 downloadTask = dlTask,
                 liveStats = dlTask?.let { liveStatsMap[it.id] },
                 isRestricted = meta.isRestricted || meta.isDark,
+                canAccessRestricted = canAccessRestricted && (!file.isPrivate || isSignedIn),
                 onDownload = { startDownloadWithPermission(file) },
                 onOpenOrPlay = {
                   val localFile = localFilesMap[file.name]
@@ -1008,10 +1031,12 @@ private fun FileRowCard(
   downloadTask: DownloadTaskEntity?,
   liveStats: DownloadLiveStats? = null,
   isRestricted: Boolean,
+  canAccessRestricted: Boolean = !isRestricted,
   onDownload: () -> Unit,
   onOpenOrPlay: () -> Unit
 ) {
-  val canPreview = !isRestricted && file.isStreamableOrReadable
+  val showLockBadge = file.isPrivate || isRestricted
+  val canPreview = canAccessRestricted && file.isStreamableOrReadable
   Card(
     onClick = { if (canPreview) onOpenOrPlay() },
     enabled = canPreview,
@@ -1042,8 +1067,34 @@ private fun FileRowCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
+          if (showLockBadge) {
+            Spacer(Modifier.height(4.dp))
+            Surface(
+              color = MaterialTheme.colorScheme.secondaryContainer,
+              shape = RoundedCornerShape(6.dp)
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Lock,
+                  contentDescription = "Account or restricted file",
+                  tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                  modifier = Modifier.size(11.dp)
+                )
+                Text(
+                  text = "Account / Restricted",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSecondaryContainer,
+                  maxLines = 1
+                )
+              }
+            }
+          }
         }
-        if (!isRestricted) {
+        if (canAccessRestricted) {
           if (file.isStreamableOrReadable) {
             IconButton(onClick = onOpenOrPlay) {
               Icon(

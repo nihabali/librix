@@ -27,6 +27,7 @@ object ExternalLinksConfig {
   const val GITHUB_PROFILE_URL = "https://github.com/nihabali"
   const val GITHUB_SOURCE_URL = "https://github.com/nihabali/Librix"
   const val GITHUB_RELEASES_API_URL = "https://api.github.com/repos/nihabali/Librix/releases/latest"
+  const val GITHUB_ALL_RELEASES_API_URL = "https://api.github.com/repos/nihabali/Librix/releases?per_page=20"
   const val GITHUB_RELEASES_PAGE_URL = "https://github.com/nihabali/Librix/releases/latest"
   const val SPONSOR_URL = "https://github.com/sponsors/nihabali"
   const val BUY_ME_A_COFFEE_URL = "https://buymeacoffee.com/nihabali"

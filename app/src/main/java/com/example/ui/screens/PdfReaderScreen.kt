@@ -36,10 +36,11 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Highlight
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.ViewDay
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
@@ -66,6 +67,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,11 +94,17 @@ import com.example.core.HighlightColor
 import com.example.core.ReaderHighlight
 import com.example.core.ReaderHighlightsStore
 import com.example.database.ReadingProgressEntity
+import com.example.reader.AnnotationTool
+import com.example.reader.BookAnnotations
+import com.example.reader.DrawingStroke
 import com.example.reader.PdfDocumentEngine
+import com.example.reader.ReaderAnnotationStore
 import com.example.repository.LibraryRepository
 import com.example.settings.SettingsDataStore
+import com.example.ui.components.ANNOTATION_PALETTE_COLORS
 import com.example.ui.components.ErrorStateView
-import com.example.ui.components.LoadingStateView
+import com.example.ui.components.ReaderAnnotationToolbar
+import com.example.ui.components.ReaderDrawingOverlay
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -125,8 +133,14 @@ fun PdfReaderScreen(
   val scope = rememberCoroutineScope()
   val engine = remember { PdfDocumentEngine() }
 
+  var retryKey by remember { mutableIntStateOf(0) }
   var isLoading by remember { mutableStateOf(true) }
+  var loadingMessage by remember { mutableStateOf("Preparing PDF document…") }
+  var loadingPercent by remember { mutableIntStateOf(0) }
+  var loadingBytes by remember { mutableLongStateOf(0L) }
+  var loadingTotalBytes by remember { mutableLongStateOf(-1L) }
   var errorMsg by remember { mutableStateOf<String?>(null) }
+
   var pageCount by remember { mutableIntStateOf(0) }
   var currentPage by remember { mutableIntStateOf(0) }
   var zoom by remember { mutableFloatStateOf(1f) }
@@ -135,8 +149,30 @@ fun PdfReaderScreen(
   var filterMode by remember { mutableStateOf(PdfFilterMode.NORMAL) }
   var toastMsg by remember { mutableStateOf<String?>(null) }
   var showAnnotationSheet by remember { mutableStateOf(false) }
-  var showHighlightDialog by remember { mutableStateOf(false) }
+  var showNoteDialog by remember { mutableStateOf(false) }
+  var showDrawToolbar by remember { mutableStateOf(false) }
   var annotationTab by remember { mutableIntStateOf(0) }
+
+  // Freehand drawing state persisted locally per book/file
+  var annotations by remember { mutableStateOf(BookAnnotations()) }
+  var activeTool by remember { mutableStateOf(AnnotationTool.READ) }
+  var activeColorArgb by remember { mutableLongStateOf(ANNOTATION_PALETTE_COLORS[0]) }
+  var strokeWidthFraction by remember { mutableFloatStateOf(0.008f) }
+
+  fun persistAnnotations(next: BookAnnotations) {
+    annotations = next
+    scope.launch {
+      ReaderAnnotationStore.save(context, identifier, fileName, next)
+    }
+  }
+
+  val strokesByPage = remember(annotations.strokes) {
+    annotations.strokes.groupBy { it.pageOrChapter }
+  }
+  val currentPageStrokes = strokesByPage[currentPage].orEmpty()
+  val drawnPageCounts = remember(strokesByPage) {
+    strokesByPage.entries.sortedBy { it.key }.map { it.key to it.value.size }
+  }
 
   val itemBookmarks by libraryRepository.observeBookmarksForItem(identifier)
     .collectAsStateWithLifecycle(initialValue = emptyList())
@@ -146,12 +182,12 @@ fun PdfReaderScreen(
 
   val prefsState = settingsDataStore?.preferences?.collectAsStateWithLifecycle(initialValue = null)?.value
   val rawHighlightsJson = prefsState?.readerHighlightsJson ?: "{}"
-  val pageHighlights = remember(rawHighlightsJson, identifier, fileName) {
+  val pageNotes = remember(rawHighlightsJson, identifier, fileName) {
     ReaderHighlightsStore.highlightsFor(rawHighlightsJson, identifier, fileName)
       .sortedBy { it.pageOrChapter }
   }
-  val currentPageHighlight = remember(pageHighlights, currentPage) {
-    pageHighlights.firstOrNull { it.pageOrChapter == currentPage }
+  val currentPageNote = remember(pageNotes, currentPage) {
+    pageNotes.firstOrNull { it.pageOrChapter == currentPage }
   }
 
   val colorFilter = remember(filterMode) {
@@ -185,12 +221,40 @@ fun PdfReaderScreen(
   }
 
   LaunchedEffect(identifier, fileName) {
+    annotations = ReaderAnnotationStore.load(context, identifier, fileName)
+  }
+
+  LaunchedEffect(identifier, fileName, retryKey) {
     isLoading = true
     errorMsg = null
+    loadingPercent = 0
+    loadingBytes = 0L
+    loadingTotalBytes = -1L
+    loadingMessage = "Fetching PDF from Internet Archive…"
+
     val saved = libraryRepository.getReadingProgress(identifier, fileName)
-    val fileRes = PdfDocumentEngine.resolveOrCacheRemoteFile(context, identifier, fileName, localFilePath)
+    val fileRes = PdfDocumentEngine.resolveOrCacheRemoteFile(
+      context = context,
+      identifier = identifier,
+      fileName = fileName,
+      localFilePath = localFilePath,
+      onProgress = { pct, done, total ->
+        loadingPercent = pct
+        loadingBytes = done
+        loadingTotalBytes = total
+        loadingMessage = if (pct in 0..99) {
+          "Downloading PDF ($pct%)…"
+        } else {
+          "Downloading PDF…"
+        }
+      }
+    )
     fileRes.fold(
       onSuccess = { f ->
+        loadingPercent = 95
+        loadingBytes = 0L
+        loadingTotalBytes = -1L
+        loadingMessage = "Rendering PDF pages…"
         engine.open(f).fold(
           onSuccess = { count ->
             pageCount = count
@@ -267,6 +331,32 @@ fun PdfReaderScreen(
             }
           },
           actions = {
+            IconButton(
+              onClick = {
+                showDrawToolbar = !showDrawToolbar
+                if (!showDrawToolbar) activeTool = AnnotationTool.READ
+                else if (activeTool == AnnotationTool.READ) activeTool = AnnotationTool.HIGHLIGHTER
+              },
+              modifier = Modifier.testTag("pdf_draw_toggle_btn")
+            ) {
+              Icon(
+                imageVector = Icons.Default.Draw,
+                contentDescription = "Draw or highlight with pen",
+                tint = if (showDrawToolbar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+              )
+            }
+            if (settingsDataStore != null) {
+              IconButton(
+                onClick = { showNoteDialog = true },
+                modifier = Modifier.testTag("pdf_highlight_btn")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.StickyNote2,
+                  contentDescription = "Add page note",
+                  tint = currentPageNote?.highlightColor?.color ?: MaterialTheme.colorScheme.onSurface
+                )
+              }
+            }
             IconButton(onClick = {
               filterMode = when (filterMode) {
                 PdfFilterMode.NORMAL -> PdfFilterMode.SEPIA
@@ -281,23 +371,19 @@ fun PdfReaderScreen(
                 tint = if (filterMode != PdfFilterMode.NORMAL) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
               )
             }
-            if (settingsDataStore != null) {
-              IconButton(
-                onClick = { showHighlightDialog = true },
-                modifier = Modifier.testTag("pdf_highlight_btn")
-              ) {
-                Icon(
-                  imageVector = Icons.Default.Highlight,
-                  contentDescription = "Highlight / annotate page",
-                  tint = currentPageHighlight?.highlightColor?.color ?: MaterialTheme.colorScheme.onSurface
-                )
-              }
-            }
             IconButton(onClick = { showAnnotationSheet = true }, modifier = Modifier.testTag("pdf_bookmarks_btn")) {
               Icon(
-                imageVector = if (pdfBookmarks.isNotEmpty() || pageHighlights.isNotEmpty()) Icons.Default.Bookmark else Icons.Default.BookmarkAdd,
-                contentDescription = "Bookmarks & Highlights",
-                tint = if (pdfBookmarks.isNotEmpty() || pageHighlights.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                imageVector = if (pdfBookmarks.isNotEmpty() || pageNotes.isNotEmpty() || drawnPageCounts.isNotEmpty()) {
+                  Icons.Default.Bookmark
+                } else {
+                  Icons.Default.BookmarkAdd
+                },
+                contentDescription = "Bookmarks, Notes & Drawings",
+                tint = if (pdfBookmarks.isNotEmpty() || pageNotes.isNotEmpty() || drawnPageCounts.isNotEmpty()) {
+                  MaterialTheme.colorScheme.primary
+                } else {
+                  MaterialTheme.colorScheme.onSurface
+                }
               )
             }
             IconButton(onClick = { fullscreen = true }) {
@@ -308,7 +394,7 @@ fun PdfReaderScreen(
       }
     },
     bottomBar = {
-      if (!fullscreen && pageCount > 0) {
+      if (!fullscreen && pageCount > 0 && !showDrawToolbar) {
         Surface(
           shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
           tonalElevation = 8.dp,
@@ -386,13 +472,17 @@ fun PdfReaderScreen(
         .padding(innerPadding)
     ) {
       val renderWidthPx = with(LocalDensity.current) { maxWidth.toPx().toInt().coerceAtLeast(640) }
-      val highlightMap = remember(pageHighlights) {
-        pageHighlights.associateBy { it.pageOrChapter }
-      }
+      val noteMap = remember(pageNotes) { pageNotes.associateBy { it.pageOrChapter } }
 
       when {
-        isLoading -> LoadingStateView("Preparing PDF document…")
-        errorMsg != null -> ErrorStateView(message = errorMsg.orEmpty(), onRetry = onBack)
+        isLoading -> ReaderProgressCard(
+          title = loadingMessage,
+          progressPercent = loadingPercent,
+          downloadedBytes = loadingBytes,
+          totalBytes = loadingTotalBytes,
+          modifier = Modifier.fillMaxSize()
+        )
+        errorMsg != null -> ErrorStateView(message = errorMsg.orEmpty(), onRetry = { retryKey++ })
         pageCount == 0 -> ErrorStateView(message = "PDF contains no pages.")
         continuousScroll -> {
           val listState = rememberLazyListState(initialFirstVisibleItemIndex = currentPage)
@@ -406,18 +496,23 @@ fun PdfReaderScreen(
               listState.scrollToItem(currentPage)
             }
           }
+          val zoomGestureMod = if (!activeTool.isDrawingTool) {
+            Modifier.pointerInput(Unit) {
+              detectTransformGestures { _, _, zoomChange, _ ->
+                zoom = (zoom * zoomChange).coerceIn(1f, 3.2f)
+              }
+            }
+          } else Modifier
+
           LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(12.dp),
+            userScrollEnabled = !activeTool.isDrawingTool,
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier
               .fillMaxSize()
               .graphicsLayer(scaleX = zoom, scaleY = zoom)
-              .pointerInput(Unit) {
-                detectTransformGestures { _, _, zoomChange, _ ->
-                  zoom = (zoom * zoomChange).coerceIn(1f, 3.2f)
-                }
-              }
+              .then(zoomGestureMod)
           ) {
             items(count = pageCount, key = { it }, contentType = { "pdf_page" }) { pageIdx ->
               PdfPageBitmapView(
@@ -425,21 +520,38 @@ fun PdfReaderScreen(
                 pageIndex = pageIdx,
                 widthPx = renderWidthPx,
                 colorFilter = colorFilter,
-                highlight = highlightMap[pageIdx]
+                noteHighlight = noteMap[pageIdx],
+                strokes = strokesByPage[pageIdx].orEmpty(),
+                activeTool = activeTool,
+                activeColorArgb = activeColorArgb,
+                activeStrokeWidthFraction = strokeWidthFraction,
+                onStrokeCompleted = { stroke ->
+                  persistAnnotations(annotations.copy(strokes = annotations.strokes + stroke))
+                },
+                onEraseStrokeIds = { eraseIds ->
+                  persistAnnotations(
+                    annotations.copy(strokes = annotations.strokes.filterNot { it.id in eraseIds })
+                  )
+                }
               )
             }
           }
         }
         else -> {
+          val zoomGestureMod = if (!activeTool.isDrawingTool) {
+            Modifier.pointerInput(Unit) {
+              detectTransformGestures { _, _, zoomChange, _ ->
+                zoom = (zoom * zoomChange).coerceIn(1f, 3.2f)
+              }
+            }
+          } else Modifier
+
           Box(
             modifier = Modifier
               .fillMaxSize()
+              .padding(horizontal = 12.dp)
               .graphicsLayer(scaleX = zoom, scaleY = zoom)
-              .pointerInput(Unit) {
-                detectTransformGestures { _, _, zoomChange, _ ->
-                  zoom = (zoom * zoomChange).coerceIn(1f, 3.2f)
-                }
-              },
+              .then(zoomGestureMod),
             contentAlignment = Alignment.Center
           ) {
             PdfPageBitmapView(
@@ -447,10 +559,50 @@ fun PdfReaderScreen(
               pageIndex = currentPage,
               widthPx = renderWidthPx,
               colorFilter = colorFilter,
-              highlight = highlightMap[currentPage]
+              noteHighlight = noteMap[currentPage],
+              strokes = currentPageStrokes,
+              activeTool = activeTool,
+              activeColorArgb = activeColorArgb,
+              activeStrokeWidthFraction = strokeWidthFraction,
+              onStrokeCompleted = { stroke ->
+                persistAnnotations(annotations.copy(strokes = annotations.strokes + stroke))
+              },
+              onEraseStrokeIds = { eraseIds ->
+                persistAnnotations(
+                  annotations.copy(strokes = annotations.strokes.filterNot { it.id in eraseIds })
+                )
+              }
             )
           }
         }
+      }
+
+      if (showDrawToolbar && pageCount > 0 && !fullscreen) {
+        ReaderAnnotationToolbar(
+          activeTool = activeTool,
+          activeColorArgb = activeColorArgb,
+          strokeWidthFraction = strokeWidthFraction,
+          canUndo = currentPageStrokes.isNotEmpty(),
+          hasStrokes = currentPageStrokes.isNotEmpty(),
+          onToolSelected = { activeTool = it },
+          onColorSelected = { activeColorArgb = it },
+          onWidthChanged = { strokeWidthFraction = it },
+          onUndo = {
+            val lastId = currentPageStrokes.lastOrNull()?.id ?: return@ReaderAnnotationToolbar
+            persistAnnotations(annotations.copy(strokes = annotations.strokes.filterNot { it.id == lastId }))
+          },
+          onClearPage = {
+            persistAnnotations(annotations.copy(strokes = annotations.strokes.filterNot { it.pageOrChapter == currentPage }))
+            toastMsg = "Cleared drawings on page ${currentPage + 1}"
+          },
+          onDone = {
+            activeTool = AnnotationTool.READ
+            showDrawToolbar = false
+          },
+          modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = 12.dp)
+        )
       }
 
       if (fullscreen) {
@@ -461,11 +613,7 @@ fun PdfReaderScreen(
             .padding(12.dp)
             .background(Color.Black.copy(alpha = 0.55f), CircleShape)
         ) {
-          Icon(
-            Icons.Default.FullscreenExit,
-            contentDescription = "Exit fullscreen",
-            tint = Color.White
-          )
+          Icon(Icons.Default.FullscreenExit, contentDescription = "Exit fullscreen", tint = Color.White)
         }
       }
 
@@ -483,10 +631,7 @@ fun PdfReaderScreen(
             toastMsg = null
           }
         }
-        Surface(
-          color = Color.Black.copy(alpha = 0.78f),
-          shape = RoundedCornerShape(99.dp)
-        ) {
+        Surface(color = Color.Black.copy(alpha = 0.78f), shape = RoundedCornerShape(99.dp)) {
           Text(
             text = toastMsg.orEmpty(),
             color = Color.White,
@@ -497,38 +642,49 @@ fun PdfReaderScreen(
       }
     }
 
-    if (showHighlightDialog && settingsDataStore != null) {
-      var selectedColor by remember { mutableStateOf(currentPageHighlight?.highlightColor ?: HighlightColor.YELLOW) }
-      var note by remember { mutableStateOf(currentPageHighlight?.note ?: "") }
+    if (showNoteDialog && settingsDataStore != null) {
+      var selectedColor by remember { mutableStateOf(currentPageNote?.highlightColor ?: HighlightColor.YELLOW) }
+      var note by remember { mutableStateOf(currentPageNote?.note ?: "") }
       AlertDialog(
-        onDismissRequest = { showHighlightDialog = false },
-        title = { Text("Highlight Page ${currentPage + 1}") },
+        onDismissRequest = { showNoteDialog = false },
+        title = { Text("Note for Page ${currentPage + 1}") },
         text = {
           Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Choose highlight marker color", style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+              "Pin a quote or study note to this page. For marking directly over text, tap the Pen icon in the top bar.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
               HighlightColor.entries.forEach { hc ->
                 val selected = selectedColor == hc
                 Box(
                   modifier = Modifier
                     .size(48.dp)
                     .clip(CircleShape)
-                    .background(hc.color)
-                    .border(
-                      width = if (selected) 3.dp else 1.dp,
-                      color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Black.copy(alpha = 0.2f),
-                      shape = CircleShape
-                    )
-                    .clickable { selectedColor = hc }
-                )
+                    .clickable { selectedColor = hc },
+                  contentAlignment = Alignment.Center
+                ) {
+                  Box(
+                    modifier = Modifier
+                      .size(if (selected) 30.dp else 24.dp)
+                      .clip(CircleShape)
+                      .background(hc.color)
+                      .border(
+                        width = if (selected) 3.dp else 1.dp,
+                        color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Black.copy(alpha = 0.2f),
+                        shape = CircleShape
+                      )
+                  )
+                }
               }
             }
             OutlinedTextField(
               value = note,
               onValueChange = { note = it },
-              label = { Text("Highlight note (optional)") },
-              placeholder = { Text("Key quote or reminder on this page") },
-              maxLines = 3,
+              label = { Text("Quote or note") },
+              placeholder = { Text("Write a key quote or reminder…") },
+              maxLines = 4,
               modifier = Modifier.fillMaxWidth()
             )
           }
@@ -537,7 +693,7 @@ fun PdfReaderScreen(
           Button(onClick = {
             scope.launch {
               val h = ReaderHighlight(
-                id = currentPageHighlight?.id ?: UUID.randomUUID().toString(),
+                id = currentPageNote?.id ?: UUID.randomUUID().toString(),
                 pageOrChapter = currentPage,
                 snippet = "Page ${currentPage + 1}",
                 colorId = selectedColor.id,
@@ -545,26 +701,26 @@ fun PdfReaderScreen(
               )
               val nextJson = ReaderHighlightsStore.addHighlight(rawHighlightsJson, identifier, fileName, h)
               settingsDataStore.setReaderHighlightsJson(nextJson)
-              toastMsg = "Page ${currentPage + 1} highlighted"
+              toastMsg = "Note saved on page ${currentPage + 1}"
             }
-            showHighlightDialog = false
+            showNoteDialog = false
           }) {
             Text("Save")
           }
         },
         dismissButton = {
           Row {
-            if (currentPageHighlight != null) {
+            if (currentPageNote != null) {
               TextButton(onClick = {
                 scope.launch {
-                  val nextJson = ReaderHighlightsStore.removeHighlight(rawHighlightsJson, identifier, fileName, currentPageHighlight.id)
+                  val nextJson = ReaderHighlightsStore.removeHighlight(rawHighlightsJson, identifier, fileName, currentPageNote.id)
                   settingsDataStore.setReaderHighlightsJson(nextJson)
-                  toastMsg = "Highlight removed"
+                  toastMsg = "Note removed"
                 }
-                showHighlightDialog = false
+                showNoteDialog = false
               }) { Text("Remove") }
             }
-            TextButton(onClick = { showHighlightDialog = false }) { Text("Cancel") }
+            TextButton(onClick = { showNoteDialog = false }) { Text("Cancel") }
           }
         }
       )
@@ -572,27 +728,16 @@ fun PdfReaderScreen(
 
     if (showAnnotationSheet) {
       ModalBottomSheet(onDismissRequest = { showAnnotationSheet = false }) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 24.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
           TabRow(selectedTabIndex = annotationTab) {
-            Tab(
-              selected = annotationTab == 0,
-              onClick = { annotationTab = 0 },
-              text = { Text("Bookmarks (${pdfBookmarks.size})") }
-            )
-            Tab(
-              selected = annotationTab == 1,
-              onClick = { annotationTab = 1 },
-              text = { Text("Highlights (${pageHighlights.size})") }
-            )
+            Tab(selected = annotationTab == 0, onClick = { annotationTab = 0 }, text = { Text("Marks (${pdfBookmarks.size})") })
+            Tab(selected = annotationTab == 1, onClick = { annotationTab = 1 }, text = { Text("Notes (${pageNotes.size})") })
+            Tab(selected = annotationTab == 2, onClick = { annotationTab = 2 }, text = { Text("Drawn (${drawnPageCounts.size})") })
           }
           Spacer(Modifier.height(10.dp))
 
-          if (annotationTab == 0) {
-            if (pdfBookmarks.isEmpty()) {
+          when (annotationTab) {
+            0 -> if (pdfBookmarks.isEmpty()) {
               Text(
                 "No bookmarks yet. Tap the bookmark icon below to save a page.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -616,10 +761,7 @@ fun PdfReaderScreen(
                         showAnnotationSheet = false
                       }
                   ) {
-                    Row(
-                      modifier = Modifier.padding(12.dp),
-                      verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                       Icon(Icons.Default.Bookmark, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                       Spacer(Modifier.width(10.dp))
                       Text(bm.positionLabel, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -631,10 +773,9 @@ fun PdfReaderScreen(
                 }
               }
             }
-          } else {
-            if (pageHighlights.isEmpty()) {
+            1 -> if (pageNotes.isEmpty()) {
               Text(
-                "No highlights yet. Use the marker icon in the top bar to highlight a page.",
+                "No notes yet. Use the note icon in the top bar to attach a quote or reminder.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(24.dp)
@@ -645,7 +786,7 @@ fun PdfReaderScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.height(320.dp)
               ) {
-                items(pageHighlights, key = { it.id }, contentType = { "pdf_highlight" }) { h ->
+                items(pageNotes, key = { it.id }, contentType = { "pdf_note" }) { h ->
                   Surface(
                     color = h.highlightColor.color.copy(alpha = 0.22f),
                     shape = RoundedCornerShape(12.dp),
@@ -656,16 +797,8 @@ fun PdfReaderScreen(
                         showAnnotationSheet = false
                       }
                   ) {
-                    Row(
-                      modifier = Modifier.padding(12.dp),
-                      verticalAlignment = Alignment.CenterVertically
-                    ) {
-                      Box(
-                        modifier = Modifier
-                          .size(14.dp)
-                          .clip(CircleShape)
-                          .background(h.highlightColor.color)
-                      )
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                      Box(modifier = Modifier.size(12.dp).clip(CircleShape).background(h.highlightColor.color))
                       Spacer(Modifier.width(10.dp))
                       Column(modifier = Modifier.weight(1f)) {
                         Text("Page ${h.pageOrChapter + 1}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
@@ -680,8 +813,46 @@ fun PdfReaderScreen(
                             settingsDataStore.setReaderHighlightsJson(nextJson)
                           }
                         }) {
-                          Icon(Icons.Default.Delete, contentDescription = "Delete highlight", modifier = Modifier.size(18.dp))
+                          Icon(Icons.Default.Delete, contentDescription = "Delete note", modifier = Modifier.size(18.dp))
                         }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            2 -> if (drawnPageCounts.isEmpty()) {
+              Text(
+                "No drawings yet. Tap the Pen icon in the top bar to draw, circle, or highlight right on any page.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(24.dp)
+              )
+            } else {
+              LazyColumn(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.height(320.dp)
+              ) {
+                items(drawnPageCounts, key = { "drawn_${it.first}" }, contentType = { "pdf_drawn_page" }) { (pg, count) ->
+                  Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .clickable {
+                        currentPage = pg.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+                        showAnnotationSheet = false
+                      }
+                  ) {
+                    Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                      Icon(Icons.Default.Draw, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                      Spacer(Modifier.width(10.dp))
+                      Text("Page ${pg + 1} • $count strokes", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                      IconButton(onClick = {
+                        persistAnnotations(annotations.copy(strokes = annotations.strokes.filterNot { it.pageOrChapter == pg }))
+                      }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Clear drawings on page ${pg + 1}", modifier = Modifier.size(18.dp))
                       }
                     }
                   }
@@ -701,7 +872,13 @@ private fun PdfPageBitmapView(
   pageIndex: Int,
   widthPx: Int,
   colorFilter: ColorFilter?,
-  highlight: ReaderHighlight?
+  noteHighlight: ReaderHighlight?,
+  strokes: List<DrawingStroke>,
+  activeTool: AnnotationTool,
+  activeColorArgb: Long,
+  activeStrokeWidthFraction: Float,
+  onStrokeCompleted: (DrawingStroke) -> Unit,
+  onEraseStrokeIds: (Set<String>) -> Unit
 ) {
   var bitmap by remember(pageIndex, widthPx) { mutableStateOf<Bitmap?>(null) }
 
@@ -711,39 +888,50 @@ private fun PdfPageBitmapView(
 
   Surface(
     shape = RoundedCornerShape(8.dp),
-    border = highlight?.let { BorderStroke(3.dp, it.highlightColor.color) },
     shadowElevation = 2.dp,
     modifier = Modifier.fillMaxWidth()
   ) {
     Column {
-      if (highlight != null) {
+      if (noteHighlight != null && noteHighlight.note.isNotBlank()) {
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .background(highlight.highlightColor.color.copy(alpha = 0.28f))
+            .background(noteHighlight.highlightColor.color.copy(alpha = 0.22f))
             .padding(horizontal = 10.dp, vertical = 4.dp),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-          Icon(Icons.Default.Highlight, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color(0xFF1F2937))
+          Icon(Icons.Default.StickyNote2, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color(0xFF1F2937))
           Text(
-            text = highlight.note.ifBlank { "Highlighted Page ${pageIndex + 1}" },
+            text = noteHighlight.note,
             style = MaterialTheme.typography.labelSmall,
             color = Color(0xFF1F2937),
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
           )
         }
       }
       val bmp = bitmap
       if (bmp != null) {
-        Image(
-          bitmap = bmp.asImageBitmap(),
-          contentDescription = "PDF Page ${pageIndex + 1}",
-          contentScale = ContentScale.FillWidth,
-          colorFilter = colorFilter,
-          modifier = Modifier.fillMaxWidth()
-        )
+        Box(modifier = Modifier.fillMaxWidth()) {
+          Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = "PDF Page ${pageIndex + 1}",
+            contentScale = ContentScale.FillWidth,
+            colorFilter = colorFilter,
+            modifier = Modifier.fillMaxWidth()
+          )
+          ReaderDrawingOverlay(
+            pageOrChapter = pageIndex,
+            strokes = strokes,
+            activeTool = activeTool,
+            activeColorArgb = activeColorArgb,
+            activeStrokeWidthFraction = activeStrokeWidthFraction,
+            onStrokeCompleted = onStrokeCompleted,
+            onEraseStrokeIds = onEraseStrokeIds,
+            modifier = Modifier.matchParentSize()
+          )
+        }
       } else {
         Box(
           modifier = Modifier

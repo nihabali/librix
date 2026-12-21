@@ -18,6 +18,7 @@ import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReaderTheme
 import com.example.domain.model.ReadingFontFamily
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.UpdateChannel
 import com.example.domain.model.ViewMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -39,6 +40,7 @@ class SettingsDataStore(private val context: Context) {
     val HAS_CUSTOM_SECONDARY = booleanPreferencesKey("has_custom_secondary")
     val FORCE_HIGH_REFRESH = booleanPreferencesKey("force_high_refresh_rate")
     val VIEW_MODE = stringPreferencesKey("view_mode")
+    val SEARCH_VIEW_MODE = stringPreferencesKey("search_view_mode")
     val CARD_RADIUS = intPreferencesKey("card_radius")
     val CARD_DENSITY_COMPACT = booleanPreferencesKey("card_density_compact")
     val ITEM_SPACING = intPreferencesKey("item_spacing")
@@ -51,6 +53,7 @@ class SettingsDataStore(private val context: Context) {
     val READER_PARAGRAPH_SPACING = intPreferencesKey("reader_paragraph_spacing")
     val READER_THEME = stringPreferencesKey("reader_theme")
     val PLAYBACK_SPEED = floatPreferencesKey("playback_speed")
+    val HOLD_SPEED_BOOST = floatPreferencesKey("hold_speed_boost")
     val AUTO_RESUME_MEDIA = booleanPreferencesKey("auto_resume_media")
     val SLEEP_TIMER_MINUTES = intPreferencesKey("sleep_timer_minutes")
     val DOWNLOAD_TREE_URI = stringPreferencesKey("download_tree_uri")
@@ -75,6 +78,7 @@ class SettingsDataStore(private val context: Context) {
     val IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")
     val HTTP_CACHE_LIMIT_MB = intPreferencesKey("http_cache_limit_mb")
     val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+    val AUTO_UPDATE_CHANNEL = stringPreferencesKey("auto_update_channel")
     val SKIPPED_UPDATE_TAG = stringPreferencesKey("skipped_update_tag")
     val READER_HIGHLIGHTS_JSON = stringPreferencesKey("reader_highlights_json")
     val DNS_PROVIDER = stringPreferencesKey("dns_provider")
@@ -96,6 +100,7 @@ class SettingsDataStore(private val context: Context) {
       customSecondaryHex = if (hasSecondary) p[Keys.CUSTOM_SECONDARY] else null,
       forceHighRefreshRate = p[Keys.FORCE_HIGH_REFRESH] ?: false,
       viewMode = ViewMode.fromId(p[Keys.VIEW_MODE] ?: ViewMode.GRID.id),
+      searchViewMode = ViewMode.fromId(p[Keys.SEARCH_VIEW_MODE] ?: ViewMode.LIST.id),
       cardCornerRadiusDp = p[Keys.CARD_RADIUS] ?: 16,
       cardDensityCompact = p[Keys.CARD_DENSITY_COMPACT] ?: false,
       itemSpacingDp = p[Keys.ITEM_SPACING] ?: 12,
@@ -107,7 +112,8 @@ class SettingsDataStore(private val context: Context) {
       readerLineSpacing = (p[Keys.READER_LINE_SPACING] ?: 1.55f).coerceIn(1.2f, 2.2f),
       readerParagraphSpacingDp = (p[Keys.READER_PARAGRAPH_SPACING] ?: 12).coerceIn(4, 28),
       readerTheme = ReaderTheme.fromId(p[Keys.READER_THEME] ?: ReaderTheme.LIGHT.id),
-      defaultPlaybackSpeed = (p[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 2.5f),
+      defaultPlaybackSpeed = (p[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.5f, 3.0f),
+      holdSpeedBoost = (p[Keys.HOLD_SPEED_BOOST] ?: 2.0f).coerceIn(1.5f, 3.0f),
       autoResumeMedia = p[Keys.AUTO_RESUME_MEDIA] ?: true,
       defaultSleepTimerMinutes = p[Keys.SLEEP_TIMER_MINUTES] ?: 30,
       downloadTreeUri = p[Keys.DOWNLOAD_TREE_URI],
@@ -132,6 +138,7 @@ class SettingsDataStore(private val context: Context) {
       imageCacheLimitMb = (p[Keys.IMAGE_CACHE_LIMIT_MB] ?: 150).coerceIn(32, 1024),
       httpCacheLimitMb = (p[Keys.HTTP_CACHE_LIMIT_MB] ?: 32).coerceIn(8, 256),
       autoCheckUpdates = p[Keys.AUTO_CHECK_UPDATES] ?: false,
+      autoUpdateChannel = UpdateChannel.fromId(p[Keys.AUTO_UPDATE_CHANNEL] ?: UpdateChannel.STABLE.id),
       skippedUpdateTag = p[Keys.SKIPPED_UPDATE_TAG] ?: "",
       readerHighlightsJson = p[Keys.READER_HIGHLIGHTS_JSON] ?: "{}",
       dnsProvider = DnsProvider.fromId(p[Keys.DNS_PROVIDER] ?: DnsProvider.CLOUDFLARE.id),
@@ -192,6 +199,7 @@ class SettingsDataStore(private val context: Context) {
   }
 
   suspend fun setViewMode(mode: ViewMode) = edit { it[Keys.VIEW_MODE] = mode.id }
+  suspend fun setSearchViewMode(mode: ViewMode) = edit { it[Keys.SEARCH_VIEW_MODE] = mode.id }
   suspend fun setCardCornerRadius(radiusDp: Int) = edit { it[Keys.CARD_RADIUS] = radiusDp.coerceIn(4, 28) }
   suspend fun setCardDensityCompact(compact: Boolean) = edit { it[Keys.CARD_DENSITY_COMPACT] = compact }
   suspend fun setItemSpacing(spacingDp: Int) = edit { it[Keys.ITEM_SPACING] = spacingDp.coerceIn(4, 24) }
@@ -203,7 +211,8 @@ class SettingsDataStore(private val context: Context) {
   suspend fun setReaderLineSpacing(spacing: Float) = edit { it[Keys.READER_LINE_SPACING] = spacing.coerceIn(1.2f, 2.2f) }
   suspend fun setReaderParagraphSpacing(dp: Int) = edit { it[Keys.READER_PARAGRAPH_SPACING] = dp.coerceIn(4, 28) }
   suspend fun setReaderTheme(theme: ReaderTheme) = edit { it[Keys.READER_THEME] = theme.id }
-  suspend fun setDefaultPlaybackSpeed(speed: Float) = edit { it[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 2.5f) }
+  suspend fun setDefaultPlaybackSpeed(speed: Float) = edit { it[Keys.PLAYBACK_SPEED] = speed.coerceIn(0.5f, 3.0f) }
+  suspend fun setHoldSpeedBoost(speed: Float) = edit { it[Keys.HOLD_SPEED_BOOST] = speed.coerceIn(1.5f, 3.0f) }
   suspend fun setAutoResumeMedia(enabled: Boolean) = edit { it[Keys.AUTO_RESUME_MEDIA] = enabled }
   suspend fun setDefaultSleepTimer(minutes: Int) = edit { it[Keys.SLEEP_TIMER_MINUTES] = minutes }
   suspend fun setDownloadTreeUri(uri: String?) = edit {
@@ -238,6 +247,7 @@ class SettingsDataStore(private val context: Context) {
   suspend fun setImageCacheLimitMb(mb: Int) = edit { it[Keys.IMAGE_CACHE_LIMIT_MB] = mb.coerceIn(32, 1024) }
   suspend fun setHttpCacheLimitMb(mb: Int) = edit { it[Keys.HTTP_CACHE_LIMIT_MB] = mb.coerceIn(8, 256) }
   suspend fun setAutoCheckUpdates(enabled: Boolean) = edit { it[Keys.AUTO_CHECK_UPDATES] = enabled }
+  suspend fun setAutoUpdateChannel(channel: UpdateChannel) = edit { it[Keys.AUTO_UPDATE_CHANNEL] = channel.id }
   suspend fun setSkippedUpdateTag(tag: String) = edit { it[Keys.SKIPPED_UPDATE_TAG] = tag }
   suspend fun setReaderHighlightsJson(json: String) = edit { it[Keys.READER_HIGHLIGHTS_JSON] = json }
   suspend fun setDnsProvider(provider: DnsProvider) = edit { it[Keys.DNS_PROVIDER] = provider.id }
@@ -266,6 +276,7 @@ class SettingsDataStore(private val context: Context) {
       }
       p[Keys.FORCE_HIGH_REFRESH] = prefs.forceHighRefreshRate
       p[Keys.VIEW_MODE] = prefs.viewMode.id
+      p[Keys.SEARCH_VIEW_MODE] = prefs.searchViewMode.id
       p[Keys.CARD_RADIUS] = prefs.cardCornerRadiusDp
       p[Keys.CARD_DENSITY_COMPACT] = prefs.cardDensityCompact
       p[Keys.ITEM_SPACING] = prefs.itemSpacingDp
@@ -297,6 +308,7 @@ class SettingsDataStore(private val context: Context) {
       p[Keys.IMAGE_CACHE_LIMIT_MB] = prefs.imageCacheLimitMb
       p[Keys.HTTP_CACHE_LIMIT_MB] = prefs.httpCacheLimitMb
       p[Keys.AUTO_CHECK_UPDATES] = prefs.autoCheckUpdates
+      p[Keys.AUTO_UPDATE_CHANNEL] = prefs.autoUpdateChannel.id
       p[Keys.READER_HIGHLIGHTS_JSON] = prefs.readerHighlightsJson
       p[Keys.DNS_PROVIDER] = prefs.dnsProvider.id
       p[Keys.PREFER_IPV4] = prefs.preferIpv4

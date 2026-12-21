@@ -24,6 +24,11 @@ interface ArchiveApiService {
     @Path("identifier") identifier: String
   ): Response<ResponseBody>
 
+  @GET("services/reviews.php")
+  suspend fun getItemReviews(
+    @Query("identifier") identifier: String
+  ): Response<ResponseBody>
+
   @GET("wayback/available")
   suspend fun checkWaybackAvailability(
     @Query("url") url: String,

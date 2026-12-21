@@ -7,6 +7,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
+import com.example.domain.model.UpdateChannel
 import com.example.network.NetworkModule
 import java.io.File
 import java.security.MessageDigest
@@ -14,6 +15,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class AppUpdateInfo(
@@ -25,12 +27,20 @@ data class AppUpdateInfo(
   val apkFileName: String?,
   val apkSizeBytes: Long,
   val releasePageUrl: String,
-  val sha256SumsUrl: String? = null
+  val sha256SumsUrl: String? = null,
+  val isPrerelease: Boolean = false
 )
 
 object AppUpdateChecker {
 
-  suspend fun checkLatestRelease(): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
+  suspend fun checkLatestRelease(
+    channel: UpdateChannel = UpdateChannel.STABLE
+  ): Result<AppUpdateInfo?> = when (channel) {
+    UpdateChannel.STABLE -> checkLatestStableRelease()
+    UpdateChannel.BETA -> checkLatestBetaRelease()
+  }
+
+  suspend fun checkLatestStableRelease(): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
     runCatching {
       val req = Request.Builder()
         .url(ExternalLinksConfig.GITHUB_RELEASES_API_URL)
@@ -43,54 +53,97 @@ object AppUpdateChecker {
         }
         val raw = res.body?.string().orEmpty()
         val json = JSONObject(raw)
-        val tagName = json.optString("tag_name").trim()
-        val cleanRemote = tagName.removePrefix("v").removePrefix("V")
-        val cleanLocal = BuildConfig.VERSION_NAME.removePrefix("v").removePrefix("V")
-        if (cleanRemote.isBlank() || !isNewerVersion(cleanRemote, cleanLocal)) {
-          return@runCatching null
+        parseReleaseIfNewer(json = json, isPrerelease = false)
+      }
+    }
+  }
+
+  suspend fun checkLatestBetaRelease(): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
+    runCatching {
+      val req = Request.Builder()
+        .url(ExternalLinksConfig.GITHUB_ALL_RELEASES_API_URL)
+        .header("Accept", "application/vnd.github+json")
+        .build()
+
+      NetworkModule.okHttpClient.newCall(req).execute().use { res ->
+        if (!res.isSuccessful) {
+          throw IllegalStateException("GitHub API returned HTTP ${res.code}")
         }
+        val raw = res.body?.string().orEmpty()
+        val releases = JSONArray(raw)
+        var bestJson: JSONObject? = null
+        var bestVersion = ""
 
-        val assets = json.optJSONArray("assets")
-        val supportedAbis = Build.SUPPORTED_ABIS.toList()
-        val apkCandidates = mutableListOf<ApkAssetCandidate>()
-        var sha256SumsUrl: String? = null
-
-        if (assets != null) {
-          for (i in 0 until assets.length()) {
-            val a = assets.getJSONObject(i)
-            val name = a.optString("name").trim()
-            val downloadUrl = a.optString("browser_download_url").trim().takeIf {
-              it.startsWith("https://", ignoreCase = true)
-            } ?: continue
-            if (name.equals(SHA256_SUMS_FILE, ignoreCase = true)) {
-              sha256SumsUrl = downloadUrl
-            } else if (name.endsWith(".apk", ignoreCase = true)) {
-              apkCandidates.add(
-                ApkAssetCandidate(
-                  name = name,
-                  downloadUrl = downloadUrl,
-                  sizeBytes = a.optLong("size", 0L)
-                )
-              )
-            }
+        for (i in 0 until releases.length()) {
+          val candidate = releases.optJSONObject(i) ?: continue
+          if (candidate.optBoolean("draft", false)) continue
+          if (!candidate.optBoolean("prerelease", false)) continue
+          val tagName = candidate.optString("tag_name").trim()
+          val cleanRemote = tagName.removePrefix("v").removePrefix("V")
+          if (cleanRemote.isBlank()) continue
+          if (bestJson == null || compareSemVer(cleanRemote, bestVersion) > 0) {
+            bestJson = candidate
+            bestVersion = cleanRemote
           }
         }
 
-        val selected = selectBestApkAsset(apkCandidates, supportedAbis)
-
-        AppUpdateInfo(
-          tagName = tagName,
-          versionName = cleanRemote,
-          releaseTitle = json.optString("name").ifBlank { "Librix $tagName" },
-          releaseNotes = json.optString("body").ifBlank { "A newer version of Librix is available." },
-          apkDownloadUrl = selected?.downloadUrl,
-          apkFileName = selected?.name,
-          apkSizeBytes = selected?.sizeBytes ?: 0L,
-          releasePageUrl = json.optString("html_url").ifBlank { ExternalLinksConfig.GITHUB_RELEASES_PAGE_URL },
-          sha256SumsUrl = sha256SumsUrl
-        )
+        val newestBeta = bestJson ?: return@runCatching null
+        parseReleaseIfNewer(json = newestBeta, isPrerelease = true)
       }
     }
+  }
+
+  private fun parseReleaseIfNewer(
+    json: JSONObject,
+    isPrerelease: Boolean
+  ): AppUpdateInfo? {
+    val tagName = json.optString("tag_name").trim()
+    val cleanRemote = tagName.removePrefix("v").removePrefix("V")
+    val cleanLocal = BuildConfig.VERSION_NAME.removePrefix("v").removePrefix("V")
+    if (cleanRemote.isBlank() || !isNewerVersion(cleanRemote, cleanLocal)) {
+      return null
+    }
+
+    val assets = json.optJSONArray("assets")
+    val supportedAbis = Build.SUPPORTED_ABIS.toList()
+    val apkCandidates = mutableListOf<ApkAssetCandidate>()
+    var sha256SumsUrl: String? = null
+
+    if (assets != null) {
+      for (i in 0 until assets.length()) {
+        val a = assets.getJSONObject(i)
+        val name = a.optString("name").trim()
+        val downloadUrl = a.optString("browser_download_url").trim().takeIf {
+          it.startsWith("https://", ignoreCase = true)
+        } ?: continue
+        if (name.equals(SHA256_SUMS_FILE, ignoreCase = true)) {
+          sha256SumsUrl = downloadUrl
+        } else if (name.endsWith(".apk", ignoreCase = true)) {
+          apkCandidates.add(
+            ApkAssetCandidate(
+              name = name,
+              downloadUrl = downloadUrl,
+              sizeBytes = a.optLong("size", 0L)
+            )
+          )
+        }
+      }
+    }
+
+    val selected = selectBestApkAsset(apkCandidates, supportedAbis)
+
+    return AppUpdateInfo(
+      tagName = tagName,
+      versionName = cleanRemote,
+      releaseTitle = json.optString("name").ifBlank { "Librix $tagName" },
+      releaseNotes = json.optString("body").ifBlank { "A newer version of Librix is available." },
+      apkDownloadUrl = selected?.downloadUrl,
+      apkFileName = selected?.name,
+      apkSizeBytes = selected?.sizeBytes ?: 0L,
+      releasePageUrl = json.optString("html_url").ifBlank { ExternalLinksConfig.GITHUB_RELEASES_PAGE_URL },
+      sha256SumsUrl = sha256SumsUrl,
+      isPrerelease = isPrerelease
+    )
   }
 
   fun canRequestInstalls(context: Context): Boolean {

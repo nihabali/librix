@@ -1,8 +1,12 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -10,6 +14,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,13 +37,22 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.ColorLens
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.RocketLaunch
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,7 +68,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -73,6 +91,7 @@ import com.example.domain.model.DnsProvider
 import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReadingFontFamily
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.UpdateChannel
 import com.example.domain.model.ViewMode
 import com.example.ui.theme.AccentColorOptions
 import com.example.ui.viewmodel.ProxyTestState
@@ -639,13 +658,12 @@ internal fun ReadingPlaybackSettingsContent(
 }
 
 @Composable
-internal fun PerformanceUpdatesSettingsContent(
+internal fun PerformanceSettingsContent(
   prefs: AppPreferences,
-  isCheckingUpdate: Boolean,
+  stats: StorageStats,
   viewModel: SettingsViewModel,
-  onCheckUpdatesNow: () -> Unit
+  onOpenStorage: () -> Unit
 ) {
-  val context = LocalContext.current
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(16.dp),
@@ -662,11 +680,141 @@ internal fun PerformanceUpdatesSettingsContent(
         )
       }
     }
+
     item {
-      SettingsSectionCard(title = "App Updates") {
+      SettingsSectionCard(title = "Caching & Speed") {
         SettingSwitchRow(
-          title = "Allow Background Update Check",
-          subtitle = "Check GitHub Releases & notify when a newer version is out",
+          title = "Fast Response & Disk Cache",
+          subtitle = "Reuse saved feeds and metadata for instant browsing",
+          checked = prefs.fastCacheMode,
+          onCheckedChange = { viewModel.setFastCacheMode(it) },
+          switchTestTag = "perf_fast_cache_switch"
+        )
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+          ) {
+            Icon(
+              imageVector = Icons.Default.Storage,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Current Cache Footprint",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+              )
+              Text(
+                text = "${viewModel.formatBytes(stats.cacheBytes)} total • Thumbnails ${prefs.imageCacheLimitMb} MB • HTTP ${prefs.httpCacheLimitMb} MB",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+              )
+            }
+          }
+        }
+        OutlinedButton(
+          onClick = onOpenStorage,
+          modifier = Modifier.fillMaxWidth()
+        ) {
+          Icon(Icons.Default.Speed, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Manage Cache Limits & Storage")
+        }
+      }
+    }
+  }
+}
+
+@Composable
+internal fun UpdatesSettingsContent(
+  prefs: AppPreferences,
+  isCheckingStable: Boolean,
+  isCheckingBeta: Boolean,
+  viewModel: SettingsViewModel,
+  onCheckStableNow: () -> Unit,
+  onCheckBetaNow: () -> Unit
+) {
+  val context = LocalContext.current
+  val buildLabel = remember {
+    BuildConfig.BUILD_TYPE.replaceFirstChar { it.uppercaseChar() }
+  }
+
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(16.dp),
+    verticalArrangement = Arrangement.spacedBy(14.dp)
+  ) {
+    item {
+      Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+          Box(
+            modifier = Modifier
+              .size(48.dp)
+              .clip(RoundedCornerShape(14.dp))
+              .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+          ) {
+            Icon(
+              imageVector = Icons.Default.SystemUpdate,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.onPrimaryContainer,
+              modifier = Modifier.size(24.dp)
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Installed Version",
+              style = MaterialTheme.typography.labelMedium,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+              text = "Librix v${BuildConfig.VERSION_NAME}",
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold
+            )
+          }
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer
+          ) {
+            Text(
+              text = buildLabel,
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSecondaryContainer,
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+          }
+        }
+      }
+    }
+
+    item {
+      SettingsSectionCard(title = "Automatic Checks") {
+        SettingSwitchRow(
+          title = "Auto-Check on App Launch",
+          subtitle = "Check GitHub Releases & notify when a newer build is available",
           checked = prefs.autoCheckUpdates,
           onCheckedChange = { enabled ->
             viewModel.setAutoCheckUpdates(enabled)
@@ -676,54 +824,230 @@ internal fun PerformanceUpdatesSettingsContent(
           },
           switchTestTag = "auto_check_updates_switch"
         )
-        OutlinedButton(
-          enabled = !isCheckingUpdate,
-          onClick = onCheckUpdatesNow,
-          modifier = Modifier.fillMaxWidth().testTag("check_updates_now_btn")
-        ) {
-          Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
-          Spacer(Modifier.width(6.dp))
-          Text(if (isCheckingUpdate) "Checking…" else "Check for Updates Now", maxLines = 1, softWrap = false)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "Auto-Check Channel",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            UpdateChannel.entries.forEach { channel ->
+              FilterChip(
+                selected = prefs.autoUpdateChannel == channel,
+                onClick = { viewModel.setAutoUpdateChannel(channel) },
+                shape = CircleShape,
+                leadingIcon = {
+                  Icon(
+                    imageVector = if (channel == UpdateChannel.STABLE) Icons.Default.Verified else Icons.Default.Science,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                  )
+                },
+                label = { Text(channel.label, maxLines = 1, softWrap = false) },
+                modifier = Modifier.testTag("auto_update_channel_${channel.id}")
+              )
+            }
+          }
+          Text(
+            text = if (prefs.autoUpdateChannel == UpdateChannel.STABLE) {
+              "Recommended. Checks official stable releases only."
+            } else {
+              "Checks the latest pre-release beta builds with early features."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
         }
+      }
+    }
+
+    item {
+      SettingsSectionCard(title = "Manual Update Checks") {
+        UpdateCheckActionCard(
+          title = "Check Stable Updates",
+          subtitle = "Official verified releases (releases/latest)",
+          icon = Icons.Default.NewReleases,
+          badgeText = "Stable",
+          badgeContainer = MaterialTheme.colorScheme.primaryContainer,
+          badgeContent = MaterialTheme.colorScheme.onPrimaryContainer,
+          isChecking = isCheckingStable,
+          enabled = !isCheckingStable && !isCheckingBeta,
+          onClick = onCheckStableNow,
+          buttonTestTag = "check_stable_updates_btn"
+        )
+        UpdateCheckActionCard(
+          title = "Check Beta Updates",
+          subtitle = "Newest pre-release build (prerelease == true)",
+          icon = Icons.Default.Science,
+          badgeText = "Beta",
+          badgeContainer = MaterialTheme.colorScheme.tertiaryContainer,
+          badgeContent = MaterialTheme.colorScheme.onTertiaryContainer,
+          isChecking = isCheckingBeta,
+          enabled = !isCheckingStable && !isCheckingBeta,
+          onClick = onCheckBetaNow,
+          buttonTestTag = "check_beta_updates_btn"
+        )
       }
     }
   }
 }
 
 @Composable
+private fun UpdateCheckActionCard(
+  title: String,
+  subtitle: String,
+  icon: ImageVector,
+  badgeText: String,
+  badgeContainer: Color,
+  badgeContent: Color,
+  isChecking: Boolean,
+  enabled: Boolean,
+  onClick: () -> Unit,
+  buttonTestTag: String
+) {
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = MaterialTheme.colorScheme.surfaceContainer,
+    modifier = Modifier.fillMaxWidth()
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        Box(
+          modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(badgeContainer),
+          contentAlignment = Alignment.Center
+        ) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = badgeContent,
+            modifier = Modifier.size(20.dp)
+          )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+          )
+          Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+          )
+        }
+        Surface(shape = CircleShape, color = badgeContainer) {
+          Text(
+            text = badgeText,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = badgeContent,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+          )
+        }
+      }
+      OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag(buttonTestTag)
+      ) {
+        if (isChecking) {
+          CircularProgressIndicator(
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(16.dp)
+          )
+          Spacer(Modifier.width(8.dp))
+          Text("Checking $badgeText…", maxLines = 1, softWrap = false)
+        } else {
+          Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(title, maxLines = 1, softWrap = false)
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 internal fun AboutLibrixSettingsContent(
   appIconVariantId: String,
-  onOpenExternalUrl: (String) -> Unit
+  updateChannelLabel: String = "Stable",
+  onOpenExternalUrl: (String) -> Unit,
+  onVersionInfoCopied: () -> Unit = {}
 ) {
+  val context = LocalContext.current
   val iconVariant = remember(appIconVariantId) { AppIconVariant.fromId(appIconVariantId) }
+  val primary = MaterialTheme.colorScheme.primary
+  val heroBrush = remember(primary) {
+    Brush.verticalGradient(
+      colors = listOf(
+        primary.copy(alpha = 0.20f),
+        primary.copy(alpha = 0.05f),
+        Color.Transparent
+      )
+    )
+  }
+  val initials = remember {
+    ExternalLinksConfig.DEVELOPER_NAME
+      .split(" ")
+      .filter { it.isNotBlank() }
+      .take(2)
+      .joinToString("") { it.first().uppercaseChar().toString() }
+      .ifBlank { "LA" }
+  }
+  val buildVariant = remember {
+    BuildConfig.BUILD_TYPE.replaceFirstChar { it.uppercaseChar() }
+  }
+
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp)
   ) {
+    // Hero brand card
     item {
-      Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+      Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth()
       ) {
         Column(
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 24.dp),
+            .background(heroBrush)
+            .padding(horizontal = 20.dp, vertical = 26.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(10.dp)
+          verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-          Image(
-            painter = painterResource(iconVariant.drawableRes),
-            contentDescription = "Librix icon",
+          Box(
             modifier = Modifier
-              .size(68.dp)
-              .clip(RoundedCornerShape(18.dp))
-          )
+              .shadow(elevation = 12.dp, shape = RoundedCornerShape(22.dp))
+              .clip(RoundedCornerShape(22.dp))
+          ) {
+            Image(
+              painter = painterResource(iconVariant.drawableRes),
+              contentDescription = "Librix icon",
+              modifier = Modifier.size(76.dp)
+            )
+          }
           Text(
             text = "Librix",
-            style = MaterialTheme.typography.headlineSmall,
+            style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold
           )
           Surface(
@@ -731,66 +1055,216 @@ internal fun AboutLibrixSettingsContent(
             color = MaterialTheme.colorScheme.primaryContainer
           ) {
             Text(
-              text = "v${BuildConfig.VERSION_NAME} • Open Source",
+              text = "v${BuildConfig.VERSION_NAME} • $updateChannelLabel",
               style = MaterialTheme.typography.labelMedium,
               color = MaterialTheme.colorScheme.onPrimaryContainer,
               fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)
             )
           }
           Text(
-            text = "Built by ${ExternalLinksConfig.DEVELOPER_NAME}. A fast, privacy-first Internet Archive client with zero ads and zero tracking.",
+            text = "A fast, privacy-first Internet Archive client built for effortless reading, listening, watching, and archiving.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
+          )
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 4.dp)
+          ) {
+            listOf("Zero Ads", "Zero Tracking", "Offline-First", "MIT License").forEach { label ->
+              Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.Shield,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(13.dp)
+                  )
+                  Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Developer & Support card
+    item {
+      SettingsSectionCard(title = "Developer & Support") {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          modifier = Modifier.padding(bottom = 4.dp)
+        ) {
+          Box(
+            modifier = Modifier
+              .size(46.dp)
+              .clip(CircleShape)
+              .background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center
+          ) {
+            Text(
+              text = initials,
+              style = MaterialTheme.typography.titleMedium,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+          }
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = ExternalLinksConfig.DEVELOPER_NAME,
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.SemiBold
+            )
+            Text(
+              text = "Creator & Maintainer • Open Source",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+          AboutTonalTile(
+            label = "GitHub",
+            icon = Icons.Default.Person,
+            onClick = { onOpenExternalUrl(ExternalLinksConfig.GITHUB_PROFILE_URL) },
+            modifier = Modifier.weight(1f)
+          )
+          AboutTonalTile(
+            label = "Source Code",
+            icon = Icons.Default.Code,
+            onClick = { onOpenExternalUrl(ExternalLinksConfig.GITHUB_SOURCE_URL) },
+            modifier = Modifier.weight(1f)
+          )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+          AboutTonalTile(
+            label = "Sponsor",
+            icon = Icons.Default.Favorite,
+            onClick = { onOpenExternalUrl(ExternalLinksConfig.SPONSOR_URL) },
+            modifier = Modifier.weight(1f)
+          )
+          AboutTonalTile(
+            label = "Buy Coffee",
+            icon = Icons.Default.Coffee,
+            onClick = { onOpenExternalUrl(ExternalLinksConfig.BUY_ME_A_COFFEE_URL) },
+            modifier = Modifier.weight(1f)
           )
         }
       }
     }
 
+    // Compact App Info card
     item {
-      SettingsSectionCard(title = "Links & Support") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(
-            onClick = { onOpenExternalUrl(ExternalLinksConfig.GITHUB_PROFILE_URL) },
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-            modifier = Modifier.weight(1f)
-          ) {
-            Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("GitHub Profile", maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-          OutlinedButton(
-            onClick = { onOpenExternalUrl(ExternalLinksConfig.GITHUB_SOURCE_URL) },
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-            modifier = Modifier.weight(1f)
-          ) {
-            Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Source Code", maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(
-            onClick = { onOpenExternalUrl(ExternalLinksConfig.SPONSOR_URL) },
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-            modifier = Modifier.weight(1f)
-          ) {
-            Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Sponsor", maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-          OutlinedButton(
-            onClick = { onOpenExternalUrl(ExternalLinksConfig.BUY_ME_A_COFFEE_URL) },
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-            modifier = Modifier.weight(1f)
-          ) {
-            Icon(Icons.Default.Coffee, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Buy Coffee", maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
+      SettingsSectionCard(title = "App Info") {
+        AboutInfoRow(label = "Package ID", value = BuildConfig.APPLICATION_ID)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        AboutInfoRow(label = "Build Variant", value = buildVariant)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        AboutInfoRow(label = "Android SDK", value = "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        Spacer(Modifier.height(4.dp))
+        Button(
+          onClick = {
+            val summary = buildString {
+              append("Librix v${BuildConfig.VERSION_NAME} ($buildVariant, $updateChannelLabel)")
+              append("\nPackage: ${BuildConfig.APPLICATION_ID}")
+              append("\nAndroid: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+            }
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("Librix Version Info", summary))
+            onVersionInfoCopied()
+          },
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("about_copy_version_btn")
+        ) {
+          Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(8.dp))
+          Text("Copy Version Info")
         }
       }
     }
+
+    item {
+      Spacer(Modifier.height(10.dp))
+    }
+  }
+}
+
+@Composable
+private fun AboutTonalTile(
+  label: String,
+  icon: ImageVector,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  Surface(
+    onClick = onClick,
+    shape = RoundedCornerShape(16.dp),
+    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    modifier = modifier
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 12.dp, vertical = 14.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(20.dp)
+      )
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+    }
+  }
+}
+
+@Composable
+private fun AboutInfoRow(
+  label: String,
+  value: String
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(vertical = 4.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Text(
+      text = value,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = FontWeight.SemiBold,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis
+    )
   }
 }

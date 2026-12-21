@@ -106,9 +106,13 @@ class MainActivity : ComponentActivity() {
       }
 
       // Background update check ONLY runs when the user explicitly turns it ON in Settings
-      LaunchedEffect(preferences.autoCheckUpdates, preferences.skippedUpdateTag) {
+      LaunchedEffect(
+        preferences.autoCheckUpdates,
+        preferences.autoUpdateChannel,
+        preferences.skippedUpdateTag
+      ) {
         if (preferences.autoCheckUpdates) {
-          AppUpdateChecker.checkLatestRelease().onSuccess { info ->
+          AppUpdateChecker.checkLatestRelease(preferences.autoUpdateChannel).onSuccess { info ->
             if (info != null && info.tagName != preferences.skippedUpdateTag) {
               availableUpdate = info
             }

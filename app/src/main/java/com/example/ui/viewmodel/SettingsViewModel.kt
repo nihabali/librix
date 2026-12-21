@@ -13,6 +13,7 @@ import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReaderTheme
 import com.example.domain.model.ReadingFontFamily
 import com.example.domain.model.ThemeMode
+import com.example.domain.model.UpdateChannel
 import com.example.domain.model.ViewMode
 import com.example.network.DnsConfig
 import com.example.network.NetworkModule
@@ -151,6 +152,7 @@ class SettingsViewModel(
     _feedback.value = "HTTP / background cache limit set to $mb MB."
   }
   fun setAutoCheckUpdates(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setAutoCheckUpdates(enabled) }
+  fun setAutoUpdateChannel(channel: UpdateChannel) = viewModelScope.launch { settingsDataStore.setAutoUpdateChannel(channel) }
   fun setSkippedUpdateTag(tag: String) = viewModelScope.launch { settingsDataStore.setSkippedUpdateTag(tag) }
 
   fun setDnsProvider(provider: DnsProvider) {

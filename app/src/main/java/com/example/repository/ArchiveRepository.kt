@@ -105,11 +105,58 @@ class ArchiveRepository(
     }.getOrNull()
   }
 
+  private val reviewsCheckedCache = ConcurrentHashMap<String, Long>()
+
+  private suspend fun enrichMetadataWithStatsAndReviews(
+    identifier: String,
+    initial: ItemMetadata,
+    forceReviewsCheck: Boolean = false
+  ): ItemMetadata {
+    var enriched = applyCachedOrLiveStats(initial, itemStatsCache[identifier])
+    val needsLiveStats = enriched.downloads == null ||
+      enriched.favoritesCount == null ||
+      (enriched.avgRating == null && enriched.reviewCount == 0)
+    if (needsLiveStats) {
+      enriched = applyCachedOrLiveStats(enriched, fetchLiveItemStats(identifier))
+    }
+
+    val lastReviewsCheck = reviewsCheckedCache[identifier] ?: 0L
+    val shouldCheckReviews = enriched.reviews.isEmpty() && (
+      forceReviewsCheck ||
+        enriched.reviewCount > 0 ||
+        (enriched.avgRating != null && enriched.avgRating > 0f) ||
+        System.currentTimeMillis() - lastReviewsCheck > cacheTtlMs
+      )
+    if (shouldCheckReviews) {
+      reviewsCheckedCache[identifier] = System.currentTimeMillis()
+      val fetchedReviews = runCatching {
+        val resp = api.getItemReviews(identifier)
+        if (!resp.isSuccessful) emptyList()
+        else ArchiveResponseParser.parseItemReviews(resp.body()?.safeString().orEmpty())
+      }.getOrDefault(emptyList())
+      if (fetchedReviews.isNotEmpty()) {
+        val computedAvg = fetchedReviews
+          .map { it.stars }
+          .filter { it > 0 }
+          .takeIf { it.isNotEmpty() }
+          ?.average()
+          ?.toFloat()
+        enriched = enriched.copy(
+          reviews = fetchedReviews,
+          reviewCount = maxOf(enriched.reviewCount, fetchedReviews.size),
+          avgRating = enriched.avgRating ?: computedAvg
+        )
+      }
+    }
+    return enriched
+  }
+
   fun clearMemoryCache() {
     homeFeedCache.clear()
     queryCache.clear()
     metadataCache.clear()
     itemStatsCache.clear()
+    reviewsCheckedCache.clear()
     diskCache?.clear()
   }
 
@@ -153,6 +200,14 @@ class ArchiveRepository(
     return if (parts.isEmpty()) "mediatype:(texts OR audio OR movies OR software OR image)" else parts.joinToString(" AND ")
   }
 
+  /**
+   * Resolves whether restricted items should be excluded from search results.
+   * When signed in and [filter.publicOnly] is toggled OFF, returns false end-to-end
+   * so account-gated and borrowable items are retained in results.
+   */
+  fun resolveExcludeRestricted(filter: SearchFilter): Boolean =
+    if (filter.publicOnly) true else false
+
   suspend fun search(
     filter: SearchFilter,
     page: Int = 1,
@@ -161,13 +216,15 @@ class ArchiveRepository(
   ): AppResult<SearchPageResult> = withContext(Dispatchers.IO) {
     val lucene = buildLuceneQuery(filter)
     val sortKey = filter.sort.apiSort
-    val cacheKey = "search|$lucene|$sortKey|$rows|$page|${filter.publicOnly}"
+    val excludeRestricted = resolveExcludeRestricted(filter)
+    val signedIn = authManager.account.value.isSignedIn
+    val cacheKey = "search|$lucene|$sortKey|$rows|$page|$excludeRestricted|$signedIn"
     if (!bypassCache) {
       queryCache[cacheKey]?.takeIf { System.currentTimeMillis() - it.storedAtMs < cacheTtlMs }?.let {
         return@withContext AppResult.Success(it.data)
       }
       diskCache?.read(cacheKey)?.let { raw ->
-        runCatching { ArchiveResponseParser.parseSearchResponse(raw, excludeRestricted = filter.publicOnly) }
+        runCatching { ArchiveResponseParser.parseSearchResponse(raw, excludeRestricted = excludeRestricted) }
           .getOrNull()?.let { parsed ->
             cacheStatsFromItems(parsed.items)
             queryCache[cacheKey] = CacheEntry(parsed, System.currentTimeMillis())
@@ -187,7 +244,7 @@ class ArchiveRepository(
         throw IOException("Internet Archive search returned HTTP ${response.code()}")
       }
       val body = response.body()?.safeString().orEmpty()
-      val parsed = ArchiveResponseParser.parseSearchResponse(body, excludeRestricted = filter.publicOnly)
+      val parsed = ArchiveResponseParser.parseSearchResponse(body, excludeRestricted = excludeRestricted)
       cacheStatsFromItems(parsed.items)
       queryCache[cacheKey] = CacheEntry(parsed, System.currentTimeMillis())
       if (parsed.items.isNotEmpty()) diskCache?.write(cacheKey, body)
@@ -442,9 +499,8 @@ class ArchiveRepository(
       if (!bypassCache) {
         val hit = metadataCache[identifier]
         if (hit != null && System.currentTimeMillis() - hit.storedAtMs < cacheTtlMs) {
-          var meta = applyCachedOrLiveStats(hit.data, itemStatsCache[identifier])
-          if (meta.downloads == null || meta.favoritesCount == null) {
-            meta = applyCachedOrLiveStats(meta, fetchLiveItemStats(identifier))
+          val meta = enrichMetadataWithStatsAndReviews(identifier, hit.data, forceReviewsCheck = false)
+          if (meta != hit.data) {
             metadataCache[identifier] = CacheEntry(meta, hit.storedAtMs)
           }
           return@withContext AppResult.Success(meta)
@@ -452,10 +508,7 @@ class ArchiveRepository(
         diskCache?.read(diskKey)?.let { raw ->
           runCatching { ArchiveResponseParser.parseItemMetadata(identifier, raw) }
             .getOrNull()?.let { parsed ->
-              var enriched = applyCachedOrLiveStats(parsed, itemStatsCache[identifier])
-              if (enriched.downloads == null || enriched.favoritesCount == null) {
-                enriched = applyCachedOrLiveStats(enriched, fetchLiveItemStats(identifier))
-              }
+              val enriched = enrichMetadataWithStatsAndReviews(identifier, parsed, forceReviewsCheck = false)
               metadataCache[identifier] = CacheEntry(enriched, System.currentTimeMillis())
               return@withContext AppResult.Success(enriched)
             }
@@ -468,10 +521,7 @@ class ArchiveRepository(
         }
         val body = response.body()?.safeString().orEmpty()
         val parsed = ArchiveResponseParser.parseItemMetadata(identifier, body)
-        var enriched = applyCachedOrLiveStats(parsed, itemStatsCache[identifier])
-        if (enriched.downloads == null || enriched.favoritesCount == null) {
-          enriched = applyCachedOrLiveStats(enriched, fetchLiveItemStats(identifier))
-        }
+        val enriched = enrichMetadataWithStatsAndReviews(identifier, parsed, forceReviewsCheck = true)
         metadataCache[identifier] = CacheEntry(enriched, System.currentTimeMillis())
         diskCache?.write(diskKey, body)
         enriched

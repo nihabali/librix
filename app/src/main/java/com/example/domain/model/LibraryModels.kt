@@ -10,6 +10,15 @@ enum class ThemeMode(val id: String, val label: String) {
   }
 }
 
+enum class UpdateChannel(val id: String, val label: String) {
+  STABLE("stable", "Stable"),
+  BETA("beta", "Beta");
+
+  companion object {
+    fun fromId(id: String): UpdateChannel = entries.firstOrNull { it.id == id } ?: STABLE
+  }
+}
+
 enum class ColorPalettePreset(
   val id: String,
   val label: String,
@@ -171,6 +180,7 @@ data class AppPreferences(
   val customSecondaryHex: Long? = null,
   val forceHighRefreshRate: Boolean = false,
   val viewMode: ViewMode = ViewMode.GRID,
+  val searchViewMode: ViewMode = ViewMode.LIST,
   val cardCornerRadiusDp: Int = 16,
   val cardDensityCompact: Boolean = false,
   val itemSpacingDp: Int = 12,
@@ -183,6 +193,7 @@ data class AppPreferences(
   val readerParagraphSpacingDp: Int = 12,
   val readerTheme: ReaderTheme = ReaderTheme.LIGHT,
   val defaultPlaybackSpeed: Float = 1.0f,
+  val holdSpeedBoost: Float = 2.0f,
   val autoResumeMedia: Boolean = true,
   val defaultSleepTimerMinutes: Int = 30,
   val downloadTreeUri: String? = null,
@@ -207,6 +218,7 @@ data class AppPreferences(
   val imageCacheLimitMb: Int = 150,
   val httpCacheLimitMb: Int = 32,
   val autoCheckUpdates: Boolean = false,
+  val autoUpdateChannel: UpdateChannel = UpdateChannel.STABLE,
   val skippedUpdateTag: String = "",
   val readerHighlightsJson: String = "{}",
   val dnsProvider: DnsProvider = DnsProvider.CLOUDFLARE,

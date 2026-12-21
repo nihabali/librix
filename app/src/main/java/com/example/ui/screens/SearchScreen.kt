@@ -5,6 +5,14 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,14 +22,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -29,10 +46,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -68,6 +87,7 @@ import com.example.domain.model.ArchiveItem
 import com.example.domain.model.MediaTypeFilter
 import com.example.domain.model.SearchFieldScope
 import com.example.domain.model.SortOption
+import com.example.domain.model.ViewMode
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -104,6 +124,16 @@ fun SearchScreen(
   val context = LocalContext.current
   var showFiltersSheet by remember { mutableStateOf(false) }
   var showSortMenu by remember { mutableStateOf(false) }
+
+  val isGrid = preferences.searchViewMode.isGrid
+  val hasActiveFilters = uiState.filter.mediaType != MediaTypeFilter.ALL ||
+    uiState.filter.yearFrom.isNotBlank() ||
+    uiState.filter.yearTo.isNotBlank() ||
+    uiState.filter.creator.isNotBlank() ||
+    uiState.filter.language.isNotBlank() ||
+    uiState.filter.format.isNotBlank() ||
+    uiState.filter.collection.isNotBlank() ||
+    !uiState.filter.publicOnly
 
   val voiceIntent = remember {
     Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -145,7 +175,22 @@ fun SearchScreen(
             onClick = { showFiltersSheet = true },
             modifier = Modifier.testTag("search_filters_btn")
           ) {
-            Icon(Icons.Default.FilterList, contentDescription = "Advanced Filters")
+            Box(contentAlignment = Alignment.Center) {
+              Icon(
+                imageVector = Icons.Default.FilterList,
+                contentDescription = if (hasActiveFilters) "Advanced Filters (active)" else "Advanced Filters",
+                tint = if (hasActiveFilters) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+              )
+              if (hasActiveFilters) {
+                Box(
+                  modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 2.dp, y = (-2).dp)
+                    .size(8.dp)
+                    .background(MaterialTheme.colorScheme.primary, CircleShape)
+                )
+              }
+            }
           }
         }
       )
@@ -332,31 +377,43 @@ fun SearchScreen(
             }
 
             Surface(
-              onClick = { showFiltersSheet = true },
+              onClick = {
+                viewModel.setSearchViewMode(if (isGrid) ViewMode.LIST else ViewMode.GRID)
+              },
               shape = CircleShape,
-              color = if (uiState.filter.mediaType != MediaTypeFilter.ALL ||
-                uiState.filter.yearFrom.isNotBlank() ||
-                uiState.filter.yearTo.isNotBlank() ||
-                uiState.filter.language.isNotBlank() ||
-                uiState.filter.format.isNotBlank()
-              ) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+              color = if (isGrid) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+              contentColor = if (isGrid) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
               modifier = Modifier
                 .minimumInteractiveComponentSize()
                 .height(34.dp)
+                .testTag("search_view_mode_toggle_btn")
             ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-              ) {
-                Icon(Icons.Default.FilterList, contentDescription = null, modifier = Modifier.size(15.dp))
-                Text(
-                  text = if (uiState.filter.mediaType == MediaTypeFilter.ALL) "Filters" else uiState.filter.mediaType.label,
-                  style = MaterialTheme.typography.labelMedium,
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                  softWrap = false
-                )
+              AnimatedContent(
+                targetState = isGrid,
+                transitionSpec = {
+                  (fadeIn() + scaleIn(initialScale = 0.85f, animationSpec = spring(stiffness = 500f))) togetherWith
+                    (fadeOut() + scaleOut(targetScale = 0.85f))
+                },
+                label = "search_view_mode_toggle"
+              ) { grid ->
+                Row(
+                  modifier = Modifier.padding(horizontal = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                  Icon(
+                    imageVector = if (grid) Icons.Default.GridView else Icons.Default.ViewAgenda,
+                    contentDescription = if (grid) "Switch to List view" else "Switch to Grid view",
+                    modifier = Modifier.size(16.dp)
+                  )
+                  Text(
+                    text = if (grid) "Grid" else "List",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                  )
+                }
               }
             }
           }
@@ -367,7 +424,7 @@ fun SearchScreen(
       when {
         uiState.isLoading -> LoadingStateView(
           message = "Searching Internet Archive…",
-          viewMode = preferences.viewMode,
+          viewMode = preferences.searchViewMode,
           gridColumns = preferences.gridColumns,
           cardCornerRadiusDp = preferences.cardCornerRadiusDp,
           itemSpacingDp = preferences.itemSpacingDp
@@ -446,11 +503,54 @@ fun SearchScreen(
             onAction = { showFiltersSheet = true }
           )
         }
+        isGrid -> {
+          val gridState = rememberLazyGridState()
+          LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Fixed(preferences.gridColumns),
+            modifier = Modifier
+              .fillMaxSize()
+              .testTag("search_results_grid"),
+            contentPadding = PaddingValues(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp),
+            verticalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp)
+          ) {
+            gridItems(
+              items = uiState.results,
+              key = { it.identifier },
+              contentType = { "search_result_grid_card" }
+            ) { item ->
+              ArchiveItemCard(
+                item = item,
+                isFavorite = item.identifier in favoriteIds,
+                viewMode = ViewMode.GRID,
+                preferences = preferences,
+                onClick = { onOpenItem(item.identifier) },
+                onToggleFavorite = { onToggleFavorite(item) },
+                onShare = { onShareItem(item) },
+                onOpenOnWeb = { onOpenOnWeb(item) },
+                modifier = Modifier.fillMaxWidth()
+              )
+            }
+            if (uiState.canLoadMore || uiState.isLoadingMore) {
+              item(span = { GridItemSpan(maxLineSpan) }, key = "search_load_more") {
+                LoadMoreFooterButton(
+                  isLoading = uiState.isLoadingMore,
+                  loadedCount = uiState.results.size,
+                  totalCount = uiState.totalFound,
+                  onClick = { viewModel.loadMore() }
+                )
+              }
+            }
+          }
+        }
         else -> {
           val listState = rememberLazyListState()
           LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+              .fillMaxSize()
+              .testTag("search_results_list"),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp)
           ) {
@@ -462,7 +562,7 @@ fun SearchScreen(
               ArchiveItemCard(
                 item = item,
                 isFavorite = item.identifier in favoriteIds,
-                viewMode = preferences.viewMode,
+                viewMode = ViewMode.LIST,
                 preferences = preferences,
                 onClick = { onOpenItem(item.identifier) },
                 onToggleFavorite = { onToggleFavorite(item) },
@@ -491,6 +591,8 @@ fun SearchScreen(
         Column(
           modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 12.dp),
           verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

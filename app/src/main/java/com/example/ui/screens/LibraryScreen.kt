@@ -21,8 +21,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
@@ -69,10 +69,12 @@ import com.example.ui.viewmodel.LibraryViewModel
 @Composable
 fun LibraryScreen(
   viewModel: LibraryViewModel,
+  isSignedIn: Boolean = false,
   onOpenItem: (String) -> Unit,
   onOpenCollection: (Long) -> Unit,
   onOpenDownloads: () -> Unit,
-  onOpenBackup: () -> Unit,
+  onOpenUpload: () -> Unit,
+  onOpenAccount: () -> Unit = {},
   onOpenSettings: () -> Unit,
   onOpenDownloadedTask: (DownloadTaskEntity) -> Unit,
   onResumeReading: (identifier: String, title: String, fileName: String, format: String, thumb: String) -> Unit,
@@ -89,6 +91,7 @@ fun LibraryScreen(
 
   var selectedTab by remember { mutableIntStateOf(0) }
   var showCreateCollection by remember { mutableStateOf(false) }
+  var showSignInPrompt by remember { mutableStateOf(false) }
 
   val tabs = listOf("Collections", "Downloads", "Favorites", "Bookmarks", "History")
 
@@ -102,8 +105,21 @@ fun LibraryScreen(
           IconButton(onClick = onOpenDownloads, modifier = Modifier.testTag("lib_downloads_btn")) {
             Icon(Icons.Default.Download, contentDescription = "Download Manager")
           }
-          IconButton(onClick = onOpenBackup, modifier = Modifier.testTag("lib_backup_btn")) {
-            Icon(Icons.Default.Backup, contentDescription = "Backup and Restore")
+          IconButton(
+            onClick = {
+              if (isSignedIn) onOpenUpload() else showSignInPrompt = true
+            },
+            modifier = Modifier.testTag("lib_upload_btn")
+          ) {
+            Icon(
+              imageVector = Icons.Default.CloudUpload,
+              contentDescription = "Upload to Archive.org",
+              tint = if (isSignedIn) {
+                MaterialTheme.colorScheme.onSurface
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              }
+            )
           }
           IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("lib_settings_btn")) {
             Icon(Icons.Default.Settings, contentDescription = "Settings")
@@ -122,6 +138,31 @@ fun LibraryScreen(
       }
     }
   ) { innerPadding ->
+    if (showSignInPrompt) {
+      AlertDialog(
+        onDismissRequest = { showSignInPrompt = false },
+        icon = { Icon(Icons.Default.CloudUpload, contentDescription = null) },
+        title = { Text("Sign in required") },
+        text = { Text("Sign in to upload files to Internet Archive.") },
+        confirmButton = {
+          Button(
+            onClick = {
+              showSignInPrompt = false
+              onOpenAccount()
+            },
+            modifier = Modifier.testTag("lib_upload_signin_btn")
+          ) {
+            Text("Sign In")
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { showSignInPrompt = false }) {
+            Text("Cancel")
+          }
+        }
+      )
+    }
+
     Column(
       modifier = Modifier
         .fillMaxSize()

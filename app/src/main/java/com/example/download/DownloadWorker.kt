@@ -273,7 +273,7 @@ class DownloadWorker(
                   throw RemoteFileChangedException("Server range mismatch; restarting from zero.")
                 }
                 val msg = when (response.code) {
-                  401, 403 -> "File access restricted on Internet Archive (HTTP ${response.code})."
+                  401, 403 -> "Sign in or check account permissions on archive.org (HTTP ${response.code})."
                   404 -> "File not found on Internet Archive (HTTP 404)."
                   416 -> {
                     DownloadIntegrityHelper.deletePartArtifacts(targetFile)
@@ -826,6 +826,9 @@ class DownloadWorker(
         NetworkModule.downloadOkHttpClient.newCall(reqBuilder.build()).execute().use { res ->
           if (res.code == 200 || res.code == 416) {
             throw RemoteFileChangedException("Range rejected or remote file changed (HTTP ${res.code})")
+          }
+          if (res.code == 401 || res.code == 403) {
+            throw IllegalStateException("Sign in or check account permissions on archive.org (HTTP ${res.code}).")
           }
           if (res.code != 206) {
             throw IllegalStateException("Chunk request failed with HTTP ${res.code}")

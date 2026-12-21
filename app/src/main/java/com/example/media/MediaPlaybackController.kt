@@ -3,10 +3,14 @@ package com.example.media
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import androidx.media3.session.SessionToken
 import com.example.core.FormatUtils
 import com.example.database.ListeningProgressEntity
@@ -47,13 +51,23 @@ data class PlaybackUiState(
   val thumbnailUrl: String = "",
   val isPlaying: Boolean = false,
   val positionMs: Long = 0L,
+  val bufferedMs: Long = 0L,
   val durationMs: Long = 0L,
   val speed: Float = 1.0f,
+  val pitch: Float = 1.0f,
+  val skipSilenceEnabled: Boolean = false,
+  val loudnessBoostDb: Int = 0,
+  val loudnessSupported: Boolean = true,
+  val isHoldBoosting: Boolean = false,
+  val holdBoostSpeed: Float = 2.0f,
   val repeatMode: Int = Player.REPEAT_MODE_OFF,
   val shuffleEnabled: Boolean = false,
   val playlist: List<AudioTrackItem> = emptyList(),
   val currentIndex: Int = 0,
-  val sleepTimerRemainingSec: Int? = null
+  val sleepTimerRemainingSec: Int? = null,
+  val sleepAtEndOfTrack: Boolean = false,
+  val abPointAMs: Long? = null,
+  val abPointBMs: Long? = null
 )
 
 class MediaPlaybackController(
@@ -84,6 +98,7 @@ class MediaPlaybackController(
         val mc = future.get()
         controller = mc
         attachListener(mc)
+        syncAudioEffectsFromService(mc)
         onReady(mc)
       }
     }, MoreExecutors.directExecutor())
@@ -97,10 +112,19 @@ class MediaPlaybackController(
       }
 
       override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && _state.value.sleepAtEndOfTrack) {
+          mc.pause()
+          _state.update { it.copy(sleepAtEndOfTrack = false, sleepTimerRemainingSec = null) }
+          persistProgress()
+        }
         syncStateFromPlayer(mc)
       }
 
       override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_ENDED && _state.value.sleepAtEndOfTrack) {
+          _state.update { it.copy(sleepAtEndOfTrack = false, sleepTimerRemainingSec = null) }
+          persistProgress()
+        }
         syncStateFromPlayer(mc)
       }
 
@@ -111,7 +135,39 @@ class MediaPlaybackController(
       override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
         _state.update { it.copy(shuffleEnabled = shuffleModeEnabled) }
       }
+
+      override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+        if (!_state.value.isHoldBoosting) {
+          _state.update {
+            it.copy(
+              speed = playbackParameters.speed.coerceIn(0.5f, 3.0f),
+              pitch = playbackParameters.pitch.coerceIn(0.75f, 1.25f)
+            )
+          }
+        }
+      }
     })
+  }
+
+  private fun syncAudioEffectsFromService(mc: MediaController) {
+    val cmd = SessionCommand(LibrixPlaybackService.ACTION_GET_AUDIO_EFFECTS, Bundle.EMPTY)
+    val future = mc.sendCustomCommand(cmd, Bundle.EMPTY)
+    future.addListener({
+      runCatching {
+        val result = future.get()
+        if (result.resultCode == SessionResult.RESULT_SUCCESS) {
+          val extras = result.extras
+          _state.update {
+            it.copy(
+              skipSilenceEnabled = extras.getBoolean(LibrixPlaybackService.EXTRA_ENABLED, it.skipSilenceEnabled),
+              loudnessBoostDb = (extras.getInt(LibrixPlaybackService.EXTRA_GAIN_MB, it.loudnessBoostDb * 100) / 100)
+                .coerceIn(0, 15),
+              loudnessSupported = extras.getBoolean(LibrixPlaybackService.EXTRA_SUPPORTED, true)
+            )
+          }
+        }
+      }
+    }, MoreExecutors.directExecutor())
   }
 
   fun playArchiveAudio(
@@ -166,6 +222,7 @@ class MediaPlaybackController(
             )
             .build()
         }
+        val currentPitch = _state.value.pitch.coerceIn(0.75f, 1.25f)
         _state.update {
           it.copy(
             hasActiveMedia = true,
@@ -177,11 +234,12 @@ class MediaPlaybackController(
             currentIndex = startIdx,
             trackTitle = tracks[startIdx].title,
             fileName = tracks[startIdx].fileName,
-            speed = prefs.defaultPlaybackSpeed
+            speed = prefs.defaultPlaybackSpeed,
+            bufferedMs = 0L
           )
         }
         mc.setMediaItems(mediaItems, startIdx, savedPos)
-        mc.setPlaybackSpeed(prefs.defaultPlaybackSpeed)
+        mc.setPlaybackParameters(PlaybackParameters(prefs.defaultPlaybackSpeed, currentPitch))
         mc.prepare()
         mc.play()
         startTicker()
@@ -209,8 +267,9 @@ class MediaPlaybackController(
 
   fun seekTo(positionMs: Long) {
     val mc = controller ?: return
-    mc.seekTo(positionMs.coerceAtLeast(0L))
-    _state.update { it.copy(positionMs = positionMs.coerceAtLeast(0L)) }
+    val clamped = positionMs.coerceAtLeast(0L)
+    mc.seekTo(clamped)
+    _state.update { it.copy(positionMs = clamped) }
   }
 
   fun skipNext() {
@@ -229,10 +288,142 @@ class MediaPlaybackController(
     }
   }
 
+  fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+    val mc = controller ?: return
+    val tracks = _state.value.playlist
+    if (fromIndex == toIndex || fromIndex !in tracks.indices || toIndex !in tracks.indices) return
+    val mutable = tracks.toMutableList()
+    val moved = mutable.removeAt(fromIndex)
+    mutable.add(toIndex, moved)
+    mc.moveMediaItem(fromIndex, toIndex)
+    val newCurrentIdx = mc.currentMediaItemIndex.coerceIn(0, (mutable.size - 1).coerceAtLeast(0))
+    _state.update {
+      it.copy(
+        playlist = mutable,
+        currentIndex = newCurrentIdx,
+        trackTitle = mutable.getOrNull(newCurrentIdx)?.title ?: it.trackTitle,
+        fileName = mutable.getOrNull(newCurrentIdx)?.fileName ?: it.fileName
+      )
+    }
+  }
+
+  fun playNext(index: Int) {
+    val tracks = _state.value.playlist
+    val cur = _state.value.currentIndex
+    if (index !in tracks.indices || index == cur) return
+    val target = if (index < cur) cur else (cur + 1).coerceAtMost(tracks.lastIndex)
+    if (index != target) {
+      moveQueueItem(index, target)
+    }
+  }
+
+  fun removeQueueItem(index: Int) {
+    val mc = controller ?: return
+    val tracks = _state.value.playlist
+    if (index !in tracks.indices) return
+    if (tracks.size == 1) {
+      stopAndClear()
+      return
+    }
+    val mutable = tracks.toMutableList()
+    mutable.removeAt(index)
+    mc.removeMediaItem(index)
+    val newCurrentIdx = mc.currentMediaItemIndex.coerceIn(0, (mutable.size - 1).coerceAtLeast(0))
+    _state.update {
+      it.copy(
+        playlist = mutable,
+        currentIndex = newCurrentIdx,
+        trackTitle = mutable.getOrNull(newCurrentIdx)?.title ?: it.trackTitle,
+        fileName = mutable.getOrNull(newCurrentIdx)?.fileName ?: it.fileName
+      )
+    }
+  }
+
   fun setPlaybackSpeed(speed: Float) {
-    val clamped = speed.coerceIn(0.5f, 2.5f)
-    controller?.setPlaybackSpeed(clamped)
-    _state.update { it.copy(speed = clamped) }
+    val clamped = speed.coerceIn(0.5f, 3.0f)
+    val pitch = _state.value.pitch.coerceIn(0.75f, 1.25f)
+    controller?.setPlaybackParameters(PlaybackParameters(clamped, pitch))
+    _state.update { it.copy(speed = clamped, isHoldBoosting = false) }
+  }
+
+  fun setPlaybackPitch(pitch: Float) {
+    val clamped = pitch.coerceIn(0.75f, 1.25f)
+    val speed = _state.value.speed.coerceIn(0.5f, 3.0f)
+    controller?.setPlaybackParameters(PlaybackParameters(speed, clamped))
+    _state.update { it.copy(pitch = clamped) }
+  }
+
+  fun resetSpeedAndPitch() {
+    controller?.setPlaybackParameters(PlaybackParameters(1.0f, 1.0f))
+    _state.update { it.copy(speed = 1.0f, pitch = 1.0f, isHoldBoosting = false) }
+  }
+
+  fun setSkipSilence(enabled: Boolean) {
+    _state.update { it.copy(skipSilenceEnabled = enabled) }
+    val mc = controller ?: return
+    if (!mc.isConnected) return
+    val args = Bundle().apply { putBoolean(LibrixPlaybackService.EXTRA_ENABLED, enabled) }
+    val cmd = SessionCommand(LibrixPlaybackService.ACTION_SET_SKIP_SILENCE, Bundle.EMPTY)
+    mc.sendCustomCommand(cmd, args)
+  }
+
+  fun setLoudnessBoostDb(db: Int) {
+    val clampedDb = db.coerceIn(0, 15)
+    _state.update { it.copy(loudnessBoostDb = clampedDb) }
+    val mc = controller ?: return
+    if (!mc.isConnected) return
+    val args = Bundle().apply { putInt(LibrixPlaybackService.EXTRA_GAIN_MB, clampedDb * 100) }
+    val cmd = SessionCommand(LibrixPlaybackService.ACTION_SET_LOUDNESS_BOOST, Bundle.EMPTY)
+    val future = mc.sendCustomCommand(cmd, args)
+    future.addListener({
+      runCatching {
+        val result = future.get()
+        if (result.resultCode == SessionResult.RESULT_SUCCESS) {
+          val supported = result.extras.getBoolean(LibrixPlaybackService.EXTRA_SUPPORTED, true)
+          val actualDb = (result.extras.getInt(LibrixPlaybackService.EXTRA_GAIN_MB, clampedDb * 100) / 100)
+            .coerceIn(0, 15)
+          _state.update {
+            it.copy(
+              loudnessSupported = supported,
+              loudnessBoostDb = if (supported) actualDb else 0
+            )
+          }
+        }
+      }
+    }, MoreExecutors.directExecutor())
+  }
+
+  fun startHoldSpeedBoost(boostSpeed: Float) {
+    val mc = controller ?: return
+    val clamped = boostSpeed.coerceIn(1.5f, 3.0f)
+    val pitch = _state.value.pitch.coerceIn(0.75f, 1.25f)
+    mc.setPlaybackParameters(PlaybackParameters(clamped, pitch))
+    _state.update { it.copy(isHoldBoosting = true, holdBoostSpeed = clamped) }
+  }
+
+  fun stopHoldSpeedBoost() {
+    val mc = controller ?: return
+    val base = _state.value.speed.coerceIn(0.5f, 3.0f)
+    val pitch = _state.value.pitch.coerceIn(0.75f, 1.25f)
+    mc.setPlaybackParameters(PlaybackParameters(base, pitch))
+    _state.update { it.copy(isHoldBoosting = false) }
+  }
+
+  fun setAbPointA() {
+    val pos = controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
+    _state.update { it.copy(abPointAMs = pos, abPointBMs = null) }
+  }
+
+  fun setAbPointB() {
+    val pointA = _state.value.abPointAMs ?: return
+    val pos = controller?.currentPosition?.coerceAtLeast(0L) ?: _state.value.positionMs
+    if (pos > pointA + 500L) {
+      _state.update { it.copy(abPointBMs = pos) }
+    }
+  }
+
+  fun clearAbLoop() {
+    _state.update { it.copy(abPointAMs = null, abPointBMs = null) }
   }
 
   fun cycleRepeatMode() {
@@ -253,9 +444,10 @@ class MediaPlaybackController(
   fun setSleepTimer(minutes: Int?) {
     sleepTimerJob?.cancel()
     if (minutes == null || minutes <= 0) {
-      _state.update { it.copy(sleepTimerRemainingSec = null) }
+      _state.update { it.copy(sleepTimerRemainingSec = null, sleepAtEndOfTrack = false) }
       return
     }
+    _state.update { it.copy(sleepAtEndOfTrack = false) }
     sleepTimerJob = scope.launch {
       var remaining = minutes * 60
       while (remaining > 0) {
@@ -263,25 +455,38 @@ class MediaPlaybackController(
         delay(1000L)
         remaining--
       }
-      _state.update { it.copy(sleepTimerRemainingSec = null) }
+      _state.update { it.copy(sleepTimerRemainingSec = null, sleepAtEndOfTrack = false) }
       controller?.pause()
       persistProgress()
     }
   }
 
+  fun setSleepAtEndOfTrack() {
+    sleepTimerJob?.cancel()
+    sleepTimerJob = null
+    _state.update { it.copy(sleepTimerRemainingSec = null, sleepAtEndOfTrack = true) }
+  }
+
   fun stopAndClear() {
+    val prev = _state.value
     persistProgress()
     stopTicker()
     sleepTimerJob?.cancel()
     controller?.stop()
     controller?.clearMediaItems()
-    _state.value = PlaybackUiState()
+    _state.value = PlaybackUiState(
+      pitch = prev.pitch,
+      skipSilenceEnabled = prev.skipSilenceEnabled,
+      loudnessBoostDb = prev.loudnessBoostDb,
+      loudnessSupported = prev.loudnessSupported
+    )
   }
 
   private fun syncStateFromPlayer(mc: MediaController) {
     val tracks = _state.value.playlist
     val idx = mc.currentMediaItemIndex.coerceIn(0, (tracks.size - 1).coerceAtLeast(0))
     val currentTrack = tracks.getOrNull(idx)
+    val trackChanged = currentTrack?.fileName != _state.value.fileName
     _state.update {
       it.copy(
         hasActiveMedia = mc.mediaItemCount > 0,
@@ -290,9 +495,12 @@ class MediaPlaybackController(
         trackTitle = currentTrack?.title ?: it.trackTitle,
         fileName = currentTrack?.fileName ?: it.fileName,
         positionMs = mc.currentPosition.coerceAtLeast(0L),
+        bufferedMs = mc.bufferedPosition.coerceAtLeast(0L),
         durationMs = mc.duration.coerceAtLeast(0L),
         repeatMode = mc.repeatMode,
-        shuffleEnabled = mc.shuffleModeEnabled
+        shuffleEnabled = mc.shuffleModeEnabled,
+        abPointAMs = if (trackChanged) null else it.abPointAMs,
+        abPointBMs = if (trackChanged) null else it.abPointBMs
       )
     }
   }
@@ -304,19 +512,27 @@ class MediaPlaybackController(
       while (true) {
         val mc = controller
         if (mc != null && mc.isConnected) {
+          val pos = mc.currentPosition.coerceAtLeast(0L)
+          val buf = mc.bufferedPosition.coerceAtLeast(0L)
+          val a = _state.value.abPointAMs
+          val b = _state.value.abPointBMs
+          if (a != null && b != null && b > a && pos >= b && mc.isPlaying) {
+            mc.seekTo(a)
+          }
           _state.update {
             it.copy(
-              positionMs = mc.currentPosition.coerceAtLeast(0L),
+              positionMs = pos,
+              bufferedMs = buf,
               durationMs = mc.duration.coerceAtLeast(0L),
               isPlaying = mc.isPlaying
             )
           }
           ticks++
-          if (ticks % 5 == 0 && mc.isPlaying) {
+          if (ticks % 20 == 0 && mc.isPlaying) {
             persistProgress()
           }
         }
-        delay(1000L)
+        delay(250L)
       }
     }
   }

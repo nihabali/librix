@@ -48,6 +48,13 @@ class LibrixApplication : Application(), ImageLoaderFactory {
     )
     NetworkModule.init(this, proxy = initialProxy, dnsConfig = initialDns, httpCacheLimitMb = initialHttpMb)
     container = AppContainer(this)
+    NetworkModule.setCookieHeaderProvider { container.authManager.getEncryptedCookieHeader() }
+    container.authManager.addAuthStateListener {
+      appScope.launch {
+        container.archiveRepository.clearMemoryCache()
+        NetworkModule.clearHttpCache(this@LibrixApplication)
+      }
+    }
 
     // Migrate any legacy plaintext proxy password in DataStore to Keystore-encrypted format
     appScope.launch {

@@ -77,7 +77,7 @@ class LibrixCoreTests {
   }
 
   @Test
-  fun `parseItemMetadata extracts files and excludes private files`() {
+  fun `parseItemMetadata extracts files and preserves private flag`() {
     val json = """
       {
         "is_dark": false,
@@ -91,16 +91,21 @@ class LibrixCoreTests {
         },
         "files": [
           {"name": "chapter1.mp3", "format": "VBR MP3", "size": "1024", "length": "03:20"},
-          {"name": "secret.pdf", "format": "PDF", "size": "512", "private": "true"}
+          {"name": "secret.pdf", "format": "PDF", "size": "512", "private": "true"},
+          {"name": "sample_audio_meta.xml", "format": "Metadata", "size": "128"}
         ]
       }
     """.trimIndent()
 
     val meta = ArchiveResponseParser.parseItemMetadata("sample_audio", json)
     assertEquals("Sample Audio", meta.title)
-    assertEquals(1, meta.files.size)
-    assertTrue(meta.files.first().isAudio)
-    assertEquals(200.0, meta.files.first().lengthSeconds ?: 0.0, 0.1)
+    assertEquals(2, meta.files.size)
+    val audio = meta.files.first { it.name == "chapter1.mp3" }
+    assertTrue(audio.isAudio)
+    assertEquals(false, audio.isPrivate)
+    assertEquals(200.0, audio.lengthSeconds ?: 0.0, 0.1)
+    val secret = meta.files.first { it.name == "secret.pdf" }
+    assertTrue(secret.isPrivate)
   }
 
   @Test
@@ -672,5 +677,165 @@ class LibrixCoreTests {
     assertEquals("archive_file", FormatUtils.sanitizeFileName("---___---"))
     assertEquals("archive_file", FormatUtils.sanitizeFileName("///\\\\"))
     assertEquals(120, FormatUtils.sanitizeFileName("a".repeat(200) + ".pdf").length)
+  }
+
+  @Test
+  fun `EpubParser parses deeply nested unclosed HTML in linear time without hanging`() {
+    val unclosedDivs = "<div>".repeat(800) +
+      "<script>alert('bad')</script><style>.x{color:red}</style><head><title>Ignored</title></head>" +
+      "<h1>Chapter &amp; Verse</h1>" +
+      "<p>Hello &#x09AC;&#x09BE;&#x0982;&#x09B2;&#x09BE; &mdash; <i>italic</i> word &ldquo;quote&rdquo;." +
+      "<p>Second unclosed paragraph with<br/>line break" +
+      "<blockquote>A classic line</blockquote>"
+    val startMs = System.currentTimeMillis()
+    val blocks = com.example.reader.EpubParser.parseXhtmlBlocks(unclosedDivs)
+    val elapsedMs = System.currentTimeMillis() - startMs
+
+    assertTrue("Expected fast linear parse, took ${elapsedMs}ms", elapsedMs < 1000L)
+    assertTrue(blocks.any { it.isHeading && it.text == "Chapter & Verse" })
+    assertTrue(blocks.any { it.text.contains("বাংলা") && it.text.contains("—") && it.text.contains("“quote”") })
+    assertTrue(blocks.any { it.text.contains("Second unclosed paragraph with\nline break") })
+    assertTrue(blocks.any { it.isQuote && it.text == "A classic line" })
+    assertFalse(blocks.any { it.text.contains("alert") || it.text.contains("Ignored") })
+  }
+
+  @Test
+  fun `ReaderAnnotationStore persists strokes and inline text highlights accurately`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val store = com.example.reader.ReaderAnnotationStore
+    val original = com.example.reader.BookAnnotations(
+      strokes = listOf(
+        com.example.reader.DrawingStroke(
+          id = "s1",
+          pageOrChapter = 2,
+          tool = com.example.reader.AnnotationTool.HIGHLIGHTER,
+          colorArgb = 0xFFFDE047L,
+          strokeWidthFraction = 0.015f,
+          alpha = 0.34f,
+          points = listOf(
+            com.example.reader.NormalizedPoint(0.1f, 0.2f),
+            com.example.reader.NormalizedPoint(0.8f, 0.22f)
+          )
+        )
+      ),
+      textHighlights = listOf(
+        com.example.reader.TextSpanHighlight(
+          id = "h1",
+          pageOrChapter = 1,
+          blockIndex = 3,
+          startOffset = 5,
+          endOffset = 18,
+          selectedText = "important line",
+          colorArgb = 0xFF4ADE80L,
+          style = com.example.reader.HighlightStyle.UNDERLINE,
+          note = "Exam note"
+        )
+      )
+    )
+    assertTrue(store.saveSync(context.filesDir, "test_book", "sample.epub", original))
+    val loaded = store.loadSync(context.filesDir, "test_book", "sample.epub")
+
+    assertEquals(1, loaded.strokes.size)
+    assertEquals("s1", loaded.strokes[0].id)
+    assertEquals(com.example.reader.AnnotationTool.HIGHLIGHTER, loaded.strokes[0].tool)
+    assertEquals(2, loaded.strokes[0].points.size)
+    assertEquals(1, loaded.textHighlights.size)
+    assertEquals(com.example.reader.HighlightStyle.UNDERLINE, loaded.textHighlights[0].style)
+    assertEquals("Exam note", loaded.textHighlights[0].note)
+
+    store.fileFor(context.filesDir, "test_book", "sample.epub").delete()
+  }
+
+  @Test
+  fun `ArchiveResponseParser parseItemReviews handles wrapper, array, string stars, and createdate`() {
+    val wrappedJson = """
+      {
+        "reviews": [
+          {
+            "reviewer": "alice",
+            "reviewtitle": "<b>Superb</b>",
+            "reviewbody": "Must read",
+            "stars": "4.5",
+            "createdate": "2025-01-15 10:20:30"
+          },
+          {
+            "reviewer": "bob",
+            "reviewtitle": "Good scan",
+            "reviewbody": "Clean pages",
+            "stars": 5,
+            "reviewdate": "2025-02-01"
+          }
+        ]
+      }
+    """.trimIndent()
+    val parsed = ArchiveResponseParser.parseItemReviews(wrappedJson)
+    assertEquals(2, parsed.size)
+    assertEquals("bob", parsed[0].reviewer)
+    assertEquals(5, parsed[0].stars)
+    assertEquals("alice", parsed[1].reviewer)
+    assertEquals("Superb", parsed[1].title)
+    assertEquals(4, parsed[1].stars)
+    assertEquals("2025-01-15", parsed[1].date)
+
+    val arrayJson = """[{"reviewer":"c","reviewbody":"Nice","stars":"3"}]"""
+    assertEquals(1, ArchiveResponseParser.parseItemReviews(arrayJson).size)
+  }
+
+  @Test
+  fun `FormatUtils isArchiveHost allows only archive org and subdomains`() {
+    assertTrue(FormatUtils.isArchiveHost("archive.org"))
+    assertTrue(FormatUtils.isArchiveHost("ARCHIVE.ORG."))
+    assertTrue(FormatUtils.isArchiveHost("ia801234.us.archive.org"))
+    assertTrue(FormatUtils.isArchiveHost("web.archive.org"))
+    assertFalse(FormatUtils.isArchiveHost("evilarchive.org"))
+    assertFalse(FormatUtils.isArchiveHost("archive.org.evil.com"))
+    assertFalse(FormatUtils.isArchiveHost("api.github.com"))
+    assertFalse(FormatUtils.isArchiveHost(""))
+  }
+
+  @Test
+  fun `ArchiveCookieInterceptor scopes cookies to HTTPS archive org hosts only`() {
+    val interceptor = com.example.network.NetworkModule.ArchiveCookieInterceptor {
+      { "logged-in-user=test%40example.com; logged-in-sig=abc" }
+    }
+
+    fun execute(url: String, existingCookie: String? = null): okhttp3.Request {
+      var seen: okhttp3.Request? = null
+      val reqBuilder = okhttp3.Request.Builder().url(url)
+      if (existingCookie != null) reqBuilder.header("Cookie", existingCookie)
+      val req = reqBuilder.build()
+      val client = okhttp3.OkHttpClient.Builder()
+        .addInterceptor(interceptor)
+        .addInterceptor { chain ->
+          seen = chain.request()
+          okhttp3.Response.Builder()
+            .request(chain.request())
+            .protocol(okhttp3.Protocol.HTTP_1_1)
+            .code(200)
+            .message("OK")
+            .body(okhttp3.ResponseBody.create(null, ""))
+            .build()
+        }
+        .build()
+      client.newCall(req).execute().close()
+      return seen!!
+    }
+
+    assertEquals(
+      "logged-in-user=test%40example.com; logged-in-sig=abc",
+      execute("https://archive.org/metadata/sample").header("Cookie")
+    )
+    assertEquals(
+      "logged-in-user=test%40example.com; logged-in-sig=abc",
+      execute("https://ia801234.us.archive.org/1/items/sample/file.mp4").header("Cookie")
+    )
+    assertEquals(
+      "custom=1",
+      execute("https://archive.org/metadata/sample", existingCookie = "custom=1").header("Cookie")
+    )
+    assertNull(execute("http://archive.org/metadata/sample").header("Cookie"))
+    assertNull(execute("https://archive.org:8443/metadata/sample").header("Cookie"))
+    assertNull(execute("https://api.github.com/repos/nihabali/librix").header("Cookie"))
+    assertNull(execute("https://evilarchive.org/metadata/sample").header("Cookie"))
   }
 }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -47,7 +48,45 @@ fun AppUpdateDialog(
 
   AlertDialog(
     onDismissRequest = { if (!isDownloading) onDismiss() },
-    title = { Text("Update Available • v${info.versionName}") },
+    title = {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        androidx.compose.foundation.layout.Row(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+          Text(
+            text = "Update Available",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold
+          )
+          androidx.compose.material3.Surface(
+            shape = androidx.compose.foundation.shape.CircleShape,
+            color = if (info.isPrerelease) {
+              MaterialTheme.colorScheme.tertiaryContainer
+            } else {
+              MaterialTheme.colorScheme.primaryContainer
+            }
+          ) {
+            Text(
+              text = if (info.isPrerelease) "Beta" else "Stable",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = FontWeight.SemiBold,
+              color = if (info.isPrerelease) {
+                MaterialTheme.colorScheme.onTertiaryContainer
+              } else {
+                MaterialTheme.colorScheme.onPrimaryContainer
+              },
+              modifier = androidx.compose.ui.Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+            )
+          }
+        }
+        Text(
+          text = "v${info.versionName}",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.primary
+        )
+      }
+    },
     text = {
       Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),

@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayCircle
@@ -364,6 +363,16 @@ fun AccountScreen(
                     )
                   }
                 }
+                IconButton(
+                  onClick = { onOpenBrowserUrl("https://archive.org/details/@${account.username}") },
+                  modifier = Modifier.testTag("account_web_profile_icon_btn")
+                ) {
+                  Icon(
+                    imageVector = Icons.Default.OpenInBrowser,
+                    contentDescription = "Open public web profile",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                  )
+                }
               }
 
               // Compact single-row profile actions
@@ -415,81 +424,104 @@ fun AccountScreen(
           }
         }
 
-        // Signed-in Quick Actions
+        // Compact Material 3 Expressive Quick Actions (2-column grid, no horizontal swipe)
         item {
-          LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth()
           ) {
-            item {
-              Surface(
-                onClick = onOpenUpload,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                modifier = Modifier.height(48.dp).testTag("account_upload_btn")
+            Surface(
+              onClick = onOpenUpload,
+              shape = RoundedCornerShape(18.dp),
+              color = MaterialTheme.colorScheme.secondaryContainer,
+              contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+              tonalElevation = 1.dp,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("account_upload_btn")
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
               ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 16.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Box(
+                  modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)),
+                  contentAlignment = Alignment.Center
                 ) {
-                  Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Text("Upload Item", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                  Icon(
+                    imageVector = Icons.Default.CloudUpload,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                  )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "Upload Item",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                  Text(
+                    text = "Publish to Archive",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.76f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
                 }
               }
             }
-            item {
-              Surface(
-                onClick = onOpenWayback,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.height(48.dp)
+
+            Surface(
+              onClick = onOpenWayback,
+              shape = RoundedCornerShape(18.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerHigh,
+              contentColor = MaterialTheme.colorScheme.onSurface,
+              tonalElevation = 1.dp,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("account_wayback_btn")
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
               ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 16.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Box(
+                  modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                  contentAlignment = Alignment.Center
                 ) {
-                  Icon(Icons.Default.Public, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Text("Save Webpage", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                  Icon(
+                    imageVector = Icons.Default.Public,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                  )
                 }
-              }
-            }
-            item {
-              Surface(
-                onClick = { onOpenBrowserUrl("https://archive.org/account/s3.php") },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.height(48.dp)
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 16.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                  Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Text("S3 Keys", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
-                }
-              }
-            }
-            item {
-              Surface(
-                onClick = { onOpenBrowserUrl("https://archive.org/details/@${account.username}") },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.height(48.dp)
-              ) {
-                Row(
-                  modifier = Modifier.padding(horizontal = 16.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                  Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
-                  Text("Web Profile", style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "Save Webpage",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                  Text(
+                    text = "Wayback snapshot",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
                 }
               }
             }

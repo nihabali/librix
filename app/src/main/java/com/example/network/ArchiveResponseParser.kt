@@ -41,7 +41,7 @@ object ArchiveResponseParser {
         val collections = doc.optStringList("collection")
         val restrictedFlag = doc.optString("access-restricted-item").equals("true", ignoreCase = true) ||
           doc.optBoolean("access-restricted-item", false)
-        val isRestricted = restrictedFlag || collections.any { it.lowercase() in restrictedCollections && restrictedFlag }
+        val isRestricted = restrictedFlag
         if (excludeRestricted && isRestricted) continue
 
         val title = doc.optFirstString("title").ifBlank { identifier }
@@ -52,7 +52,7 @@ object ArchiveResponseParser {
         val downloads = doc.optLong("downloads", 0L)
         val favoritesCount = doc.optLong("num_favorites", doc.optLong("favorites", 0L)).coerceAtLeast(0L)
         val avgRating = parseOptionalRating(doc, "avg_rating")
-        val reviewCount = doc.optInt("num_reviews", 0).coerceAtLeast(0)
+        val reviewCount = (parseOptionalCount(doc, "num_reviews") ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         val formats = doc.optStringList("format")
         val primaryFormat = pickPrimaryDisplayFormat(formats, mediaType)
         val subjects = doc.optStringList("subject")
@@ -112,36 +112,15 @@ object ArchiveResponseParser {
       ?: parseOptionalCount(root, "num_favorites")
       ?: parseOptionalCount(meta, "favorites")
       ?: parseOptionalCount(root, "favorites")
-    val reviewsJson = root.optJSONArray("reviews") ?: JSONArray()
-    val reviews = buildList {
-      for (i in 0 until reviewsJson.length()) {
-        val r = reviewsJson.optJSONObject(i) ?: continue
-        val reviewTitle = stripHtmlTags(r.optString("reviewtitle"))
-        val reviewBody = stripHtmlTags(r.optString("reviewbody"))
-        val reviewer = r.optString("reviewer").trim().ifBlank { "Anonymous" }
-        val reviewDate = FormatUtils.formatReviewDate(r.optString("reviewdate"))
-        val stars = r.optString("stars").toIntOrNull() ?: r.optInt("stars", 0)
-        if (reviewTitle.isNotBlank() || reviewBody.isNotBlank() || stars > 0) {
-          add(
-            ArchiveReview(
-              title = reviewTitle,
-              body = reviewBody,
-              reviewer = reviewer,
-              date = reviewDate,
-              stars = stars.coerceIn(0, 5)
-            )
-          )
-        }
-      }
-    }.sortedByDescending { it.date }
+    val reviews = parseReviewsArray(root.optJSONArray("reviews"))
 
     val parsedAvgRating = parseOptionalRating(meta, "avg_rating")
       ?: parseOptionalRating(root, "avg_rating")
       ?: reviews.map { it.stars }.filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()?.toFloat()
-    val parsedReviewCount = maxOf(
-      meta.optInt("num_reviews", 0).coerceAtLeast(0),
-      reviews.size
-    )
+    val metaReviewCount = (parseOptionalCount(meta, "num_reviews")
+      ?: parseOptionalCount(root, "num_reviews")
+      ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    val parsedReviewCount = maxOf(metaReviewCount, reviews.size)
 
     val filesJson = root.optJSONArray("files") ?: JSONArray()
     val files = buildList {
@@ -149,11 +128,8 @@ object ArchiveResponseParser {
         val f = filesJson.optJSONObject(i) ?: continue
         val name = f.optString("name").trim()
         if (name.isBlank()) continue
-        // Skip internal archive metadata files from cluttering download actions unless useful,
-        // and never expose private/encrypted lending files
         val isPrivate = f.optString("private").equals("true", ignoreCase = true) ||
           f.optBoolean("private", false)
-        if (isPrivate) continue
 
         val format = f.optString("format").trim().ifBlank {
           name.substringAfterLast('.', "").uppercase()
@@ -178,7 +154,7 @@ object ArchiveResponseParser {
             track = track,
             lengthSeconds = lengthSec,
             md5 = md5,
-            isPrivate = false,
+            isPrivate = isPrivate,
             sha1 = sha1
           )
         )
@@ -209,6 +185,55 @@ object ArchiveResponseParser {
       reviewCount = parsedReviewCount,
       reviews = reviews
     )
+  }
+
+  fun parseItemReviews(rawJson: String): List<ArchiveReview> {
+    val trimmed = rawJson.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    return runCatching {
+      val arr = when {
+        trimmed.startsWith("[") -> JSONArray(trimmed)
+        trimmed.startsWith("{") -> {
+          val obj = JSONObject(trimmed)
+          obj.optJSONArray("reviews")
+            ?: obj.optJSONObject("value")?.optJSONArray("reviews")
+            ?: JSONArray()
+        }
+        else -> JSONArray()
+      }
+      parseReviewsArray(arr)
+    }.getOrDefault(emptyList())
+  }
+
+  private fun parseReviewsArray(reviewsJson: JSONArray?): List<ArchiveReview> {
+    if (reviewsJson == null || reviewsJson.length() == 0) return emptyList()
+    return buildList {
+      for (i in 0 until reviewsJson.length()) {
+        val r = reviewsJson.optJSONObject(i) ?: continue
+        val reviewTitle = stripHtmlTags(r.optString("reviewtitle"))
+        val reviewBody = stripHtmlTags(r.optString("reviewbody"))
+        val reviewer = r.optString("reviewer").trim().ifBlank { "Anonymous" }
+        val rawDate = r.optString("reviewdate").ifBlank { r.optString("createdate") }
+        val reviewDate = FormatUtils.formatReviewDate(rawDate)
+        val starsRaw = r.opt("stars")
+        val stars = when (starsRaw) {
+          is Number -> starsRaw.toInt()
+          is String -> starsRaw.trim().toIntOrNull() ?: starsRaw.trim().toFloatOrNull()?.toInt() ?: 0
+          else -> 0
+        }
+        if (reviewTitle.isNotBlank() || reviewBody.isNotBlank() || stars > 0) {
+          add(
+            ArchiveReview(
+              title = reviewTitle,
+              body = reviewBody,
+              reviewer = reviewer,
+              date = reviewDate,
+              stars = stars.coerceIn(0, 5)
+            )
+          )
+        }
+      }
+    }.sortedByDescending { it.date }
   }
 
   fun parseWaybackAvailability(requestedUrl: String, rawJson: String): WaybackAvailability {

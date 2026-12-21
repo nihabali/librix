@@ -39,7 +39,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -60,6 +62,7 @@ import com.example.core.ArchiveDeepLink
 import com.example.core.FormatUtils
 import com.example.database.DownloadTaskEntity
 import com.example.di.AppContainer
+import com.example.domain.model.MediaTypeFilter
 import com.example.ui.components.FloatingBottomNavBar
 import com.example.ui.components.FloatingNavItem
 import com.example.ui.components.ImagePreviewDialog
@@ -139,6 +142,7 @@ fun LibrixAppRoot(
   onDeepLinkConsumed: () -> Unit = {}
 ) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   val navController = rememberNavController()
   val factory = LibrixViewModelFactory(container)
 
@@ -402,10 +406,12 @@ fun LibrixAppRoot(
           composable(BottomNavTab.LIBRARY.route) {
             LibraryScreen(
               viewModel = libraryVm,
+              isSignedIn = account.isSignedIn,
               onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
               onOpenCollection = { colId -> navController.navigate(LibrixRoutes.collection(colId)) },
               onOpenDownloads = { navController.navigate(LibrixRoutes.DOWNLOADS) },
-              onOpenBackup = { navController.navigate(LibrixRoutes.BACKUP) },
+              onOpenUpload = { navController.navigate(LibrixRoutes.UPLOAD) },
+              onOpenAccount = { navController.navigate(LibrixRoutes.ACCOUNT) },
               onOpenSettings = { navController.navigate(LibrixRoutes.SETTINGS) },
               onOpenDownloadedTask = { task -> openDownloadedTask(task) },
               onResumeReading = { id, title, file, format, thumb ->
@@ -565,6 +571,7 @@ fun LibrixAppRoot(
             AudioPlayerScreen(
               mediaController = container.mediaController,
               libraryRepository = container.libraryRepository,
+              downloadManager = container.downloadManager,
               dynamicArtworkColors = preferences.dynamicArtworkColors,
               onBack = { navController.popBackStack() }
             )
@@ -599,8 +606,12 @@ fun LibrixAppRoot(
               thumbnailUrl = args.getString("thumb").orEmpty(),
               subtitleFileNames = subs,
               defaultSpeed = preferences.defaultPlaybackSpeed,
+              holdSpeedBoost = preferences.holdSpeedBoost,
               autoResume = preferences.autoResumeMedia,
               libraryRepository = container.libraryRepository,
+              onHoldSpeedBoostChange = { boost ->
+                scope.launch { container.settingsDataStore.setHoldSpeedBoost(boost) }
+              },
               onPauseBackgroundAudio = { container.mediaController.pause() },
               onBack = { navController.popBackStack() }
             )
@@ -649,7 +660,9 @@ fun LibrixAppRoot(
               onOpenCollection = { colId -> navController.navigate(LibrixRoutes.collection(colId)) },
               onOpenUpload = { navController.navigate(LibrixRoutes.UPLOAD) },
               onOpenWayback = { navigateTab(BottomNavTab.WAYBACK) },
-              onRunSearch = { query, _ ->
+              onRunSearch = { query, mediaTypeId ->
+                val mediaType = MediaTypeFilter.fromId(mediaTypeId)
+                searchVm.updateFilter({ it.copy(mediaType = mediaType) })
                 searchVm.executeSearch(query)
                 navController.navigate(LibrixRoutes.SEARCH)
               }

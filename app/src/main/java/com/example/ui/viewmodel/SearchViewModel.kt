@@ -9,10 +9,13 @@ import com.example.domain.model.MediaTypeFilter
 import com.example.domain.model.SearchFieldScope
 import com.example.domain.model.SearchFilter
 import com.example.domain.model.SortOption
+import com.example.domain.model.ViewMode
 import com.example.repository.ArchiveRepository
 import com.example.repository.LibraryRepository
+import com.example.settings.SettingsDataStore
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +39,8 @@ data class SearchUiState(
 
 class SearchViewModel(
   private val archiveRepository: ArchiveRepository,
-  private val libraryRepository: LibraryRepository
+  private val libraryRepository: LibraryRepository,
+  private val settingsDataStore: SettingsDataStore
 ) : ViewModel() {
 
   private val _uiState = MutableStateFlow(SearchUiState())
@@ -46,6 +50,8 @@ class SearchViewModel(
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
   private var suggestionJob: Job? = null
+  private var searchJob: Job? = null
+  private var loadMoreJob: Job? = null
 
   fun onQueryChange(newQuery: String) {
     _uiState.update { it.copy(filter = it.filter.copy(query = newQuery)) }
@@ -72,6 +78,10 @@ class SearchViewModel(
   fun setMediaType(type: MediaTypeFilter) = updateFilter({ it.copy(mediaType = type) }, executeNow = true)
   fun setSort(sort: SortOption) = updateFilter({ it.copy(sort = sort) }, executeNow = true)
 
+  fun setSearchViewMode(mode: ViewMode) {
+    viewModelScope.launch { settingsDataStore.setSearchViewMode(mode) }
+  }
+
   fun executeSearch(overrideQuery: String? = null) {
     val activeFilter = if (overrideQuery != null) {
       _uiState.value.filter.copy(query = overrideQuery)
@@ -80,22 +90,27 @@ class SearchViewModel(
     }
 
     suggestionJob?.cancel()
+    searchJob?.cancel()
+    loadMoreJob?.cancel()
     _uiState.update {
       it.copy(
         filter = activeFilter,
         suggestions = emptyList(),
         isLoading = true,
+        isLoadingMore = false,
         errorMessage = null,
         hasSearched = true,
         currentPage = 1
       )
     }
 
-    viewModelScope.launch {
+    searchJob = viewModelScope.launch {
       if (activeFilter.query.isNotBlank()) {
         libraryRepository.recordSearch(activeFilter.query, activeFilter.mediaType.id)
       }
-      when (val res = archiveRepository.search(activeFilter, page = 1, rows = 24)) {
+      val res = archiveRepository.search(activeFilter, page = 1, rows = 24)
+      if (!isActive) return@launch
+      when (res) {
         is AppResult.Success -> {
           _uiState.update {
             it.copy(
@@ -122,8 +137,11 @@ class SearchViewModel(
     val nextPage = state.currentPage + 1
     _uiState.update { it.copy(isLoadingMore = true) }
 
-    viewModelScope.launch {
-      when (val res = archiveRepository.search(state.filter, page = nextPage, rows = 24)) {
+    loadMoreJob?.cancel()
+    loadMoreJob = viewModelScope.launch {
+      val res = archiveRepository.search(state.filter, page = nextPage, rows = 24)
+      if (!isActive) return@launch
+      when (res) {
         is AppResult.Success -> {
           val combined = (state.results + res.data.items).distinctBy { it.identifier }
           _uiState.update {
@@ -152,8 +170,10 @@ class SearchViewModel(
   }
 
   fun clearFilters() {
+    loadMoreJob?.cancel()
     _uiState.update {
       it.copy(
+        isLoadingMore = false,
         filter = SearchFilter(query = it.filter.query)
       )
     }

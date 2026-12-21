@@ -2,7 +2,9 @@ package com.example.authentication
 
 import android.content.Context
 import android.webkit.CookieManager
+import com.example.core.FormatUtils
 import com.example.domain.model.UserAccount
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +27,24 @@ class ArchiveAuthManager(
 
   private val _account = MutableStateFlow(UserAccount())
   val account: StateFlow<UserAccount> = _account.asStateFlow()
+
+  private val authStateListeners = CopyOnWriteArrayList<() -> Unit>()
+
+  fun addAuthStateListener(listener: () -> Unit) {
+    authStateListeners.addIfAbsent(listener)
+  }
+
+  fun removeAuthStateListener(listener: () -> Unit) {
+    authStateListeners.remove(listener)
+  }
+
+  private fun notifyAuthStateChanged() {
+    authStateListeners.forEach { listener ->
+      runCatching { listener() }
+    }
+  }
+
+  fun isArchiveHost(host: String): Boolean = FormatUtils.isArchiveHost(host)
 
   init {
     restoreSession()
@@ -192,6 +212,8 @@ class ArchiveAuthManager(
     }
     val decodedEmail = runCatching { java.net.URLDecoder.decode(userCookie, "UTF-8") }
       .getOrDefault(userCookie)
+      .substringBefore(";")
+      .trim()
     val handle = decodedEmail.substringBefore("@").ifBlank { "Archive Member" }
     val account = saveSession(
       cookieHeader = "logged-in-user=$userCookie; logged-in-sig=$sigCookie",
@@ -222,6 +244,7 @@ class ArchiveAuthManager(
       email = email
     )
     _account.value = acct
+    notifyAuthStateChanged()
     return acct
   }
 
@@ -232,6 +255,7 @@ class ArchiveAuthManager(
       CookieManager.getInstance().flush()
     }
     _account.value = UserAccount()
+    notifyAuthStateChanged()
   }
 
   companion object {
