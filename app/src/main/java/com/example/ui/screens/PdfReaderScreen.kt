@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -126,12 +130,33 @@ fun PdfReaderScreen(
   thumbnailUrl: String,
   libraryRepository: LibraryRepository,
   settingsDataStore: SettingsDataStore? = null,
+  keepScreenAwake: Boolean = true,
   onBack: () -> Unit,
   modifier: Modifier = Modifier
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val engine = remember { PdfDocumentEngine() }
+
+  val activity = remember(context) {
+    var ctx: Context = context
+    while (ctx is ContextWrapper) {
+      if (ctx is Activity) break
+      ctx = ctx.baseContext
+    }
+    ctx as? Activity
+  }
+  DisposableEffect(keepScreenAwake, activity) {
+    val window = activity?.window
+    if (keepScreenAwake) {
+      window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    } else {
+      window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    onDispose {
+      window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+  }
 
   var retryKey by remember { mutableIntStateOf(0) }
   var isLoading by remember { mutableStateOf(true) }

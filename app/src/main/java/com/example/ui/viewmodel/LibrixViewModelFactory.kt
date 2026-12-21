@@ -30,7 +30,8 @@ class LibrixViewModelFactory(
         archiveRepository = container.archiveRepository,
         libraryRepository = container.libraryRepository,
         downloadManager = container.downloadManager,
-        authManager = container.authManager
+        authManager = container.authManager,
+        settingsDataStore = container.settingsDataStore
       ) as T
       modelClass.isAssignableFrom(LibraryViewModel::class.java) -> LibraryViewModel(
         libraryRepository = container.libraryRepository,

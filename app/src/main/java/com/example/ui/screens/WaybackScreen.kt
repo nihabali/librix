@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -79,6 +80,7 @@ import com.example.ui.viewmodel.WaybackViewModel
 fun WaybackScreen(
   viewModel: WaybackViewModel,
   onOpenArchivedUrl: (archivedUrl: String, title: String) -> Unit,
+  bottomContentPadding: Dp = 108.dp,
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -150,20 +152,22 @@ fun WaybackScreen(
           EmptyStateView(
             icon = Icons.Default.History,
             title = "Explore Web History",
-            subtitle = "Search any website URL to inspect closest available Wayback captures, historical CDX snapshots by year, and open archived pages."
+            subtitle = "Search any website URL to inspect closest available Wayback captures, historical CDX snapshots by year, and open archived pages.",
+            modifier = Modifier.padding(bottom = bottomContentPadding)
           )
         }
         uiState.availability?.available != true && uiState.snapshots.isEmpty() -> {
           EmptyStateView(
             icon = Icons.Default.Public,
             title = "No captures found",
-            subtitle = "The Wayback Machine has no archived snapshots recorded for ${uiState.normalizedUrl ?: uiState.urlInput}."
+            subtitle = "The Wayback Machine has no archived snapshots recorded for ${uiState.normalizedUrl ?: uiState.urlInput}.",
+            modifier = Modifier.padding(bottom = bottomContentPadding)
           )
         }
         else -> {
           LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)
           ) {
             uiState.availability?.takeIf { it.available && it.archivedUrl != null }?.let { avail ->

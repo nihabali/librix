@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.RocketLaunch
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Shield
@@ -49,7 +50,9 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -64,7 +67,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -375,8 +381,7 @@ internal fun DownloadsStorageSettingsContent(
   viewModel: SettingsViewModel,
   onPickFolder: () -> Unit,
   onRequestNotifPermission: () -> Unit,
-  onOpenDownloads: () -> Unit,
-  onOpenBackup: () -> Unit
+  onOpenDownloads: () -> Unit
 ) {
   val context = LocalContext.current
   LazyColumn(
@@ -517,7 +522,7 @@ internal fun DownloadsStorageSettingsContent(
     }
 
     item {
-      SettingsSectionCard(title = "Cache & Backup") {
+      SettingsSectionCard(title = "Cache Limits") {
         Text(
           "Thumbnails: ${viewModel.formatBytes(stats.imageCacheBytes)} / ${prefs.imageCacheLimitMb} MB • HTTP: ${viewModel.formatBytes(stats.httpCacheBytes)} / ${prefs.httpCacheLimitMb} MB",
           style = MaterialTheme.typography.bodySmall,
@@ -550,107 +555,16 @@ internal fun DownloadsStorageSettingsContent(
             )
           }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedButton(
-            onClick = { viewModel.clearCache() },
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-            modifier = Modifier.weight(1f).testTag("clear_all_caches_btn")
-          ) {
-            Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Clear Caches", maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-          OutlinedButton(
-            onClick = { viewModel.clearSearchHistory() },
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-            modifier = Modifier.weight(1f)
-          ) {
-            Text("Clear History", maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-        }
-        OutlinedButton(onClick = onOpenBackup, modifier = Modifier.fillMaxWidth()) {
-          Text("Backup & Restore Library")
-        }
-      }
-    }
-  }
-}
-
-@Composable
-internal fun ReadingPlaybackSettingsContent(
-  prefs: AppPreferences,
-  viewModel: SettingsViewModel
-) {
-  LazyColumn(
-    modifier = Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(16.dp),
-    verticalArrangement = Arrangement.spacedBy(14.dp)
-  ) {
-    item {
-      SettingsSectionCard(title = "Typography & Reading") {
-        Text("Interface Text Scale: ${String.format("%.2f", prefs.uiTextScale)}x", style = MaterialTheme.typography.labelLarge)
-        Slider(
-          value = prefs.uiTextScale,
-          onValueChange = { viewModel.setUiTextScale(it) },
-          valueRange = 0.85f..1.25f
-        )
-        Text("Reader Font Size: ${prefs.readerFontSizeSp} sp", style = MaterialTheme.typography.labelLarge)
-        Slider(
-          value = prefs.readerFontSizeSp.toFloat(),
-          onValueChange = { viewModel.setReaderFontSize(it.toInt()) },
-          valueRange = 13f..30f
-        )
-        Text("Reading Font", style = MaterialTheme.typography.labelLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(ReadingFontFamily.entries, key = { it.id }, contentType = { "font_family_chip" }) { ff ->
-            FilterChip(
-              selected = prefs.readerFontFamily == ff,
-              onClick = { viewModel.setReaderFontFamily(ff) },
-              shape = CircleShape,
-              label = { Text(ff.label, maxLines = 1, softWrap = false) }
-            )
-          }
-        }
-        Text("Reader Line Spacing: ${String.format("%.2f", prefs.readerLineSpacing)}x", style = MaterialTheme.typography.labelLarge)
-        Slider(
-          value = prefs.readerLineSpacing,
-          onValueChange = { viewModel.setReaderLineSpacing(it) },
-          valueRange = 1.2f..2.1f
-        )
-      }
-    }
-
-    item {
-      SettingsSectionCard(title = "Audio & Video Playback") {
-        Text("Default Playback Speed: ${String.format("%.2f", prefs.defaultPlaybackSpeed)}x", style = MaterialTheme.typography.labelLarge)
-        Slider(
-          value = prefs.defaultPlaybackSpeed,
-          onValueChange = { viewModel.setDefaultPlaybackSpeed(it) },
-          valueRange = 0.5f..2.0f
-        )
-        SettingSwitchRow(
-          title = "Auto Resume Media",
-          subtitle = "Continue audio and video from saved position",
-          checked = prefs.autoResumeMedia,
-          onCheckedChange = { viewModel.setAutoResumeMedia(it) }
-        )
-        SettingSwitchRow(
-          title = "Dynamic Artwork Colors",
-          subtitle = "Match player accent & gradient to album artwork",
-          checked = prefs.dynamicArtworkColors,
-          onCheckedChange = { viewModel.setDynamicArtworkColors(it) },
-          switchTestTag = "dynamic_artwork_colors_switch"
-        )
-        Text("Default Sleep Timer: ${prefs.defaultSleepTimerMinutes} min", style = MaterialTheme.typography.labelLarge)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          items(listOf(15, 30, 45, 60), key = { it }, contentType = { "sleep_timer_chip" }) { min ->
-            FilterChip(
-              selected = prefs.defaultSleepTimerMinutes == min,
-              onClick = { viewModel.setDefaultSleepTimer(min) },
-              shape = CircleShape,
-              label = { Text("${min}m", maxLines = 1, softWrap = false) }
-            )
-          }
+        OutlinedButton(
+          onClick = { viewModel.clearCache() },
+          contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("clear_all_caches_btn")
+        ) {
+          Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("Clear All Caches", maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
     }
@@ -664,6 +578,8 @@ internal fun PerformanceSettingsContent(
   viewModel: SettingsViewModel,
   onOpenStorage: () -> Unit
 ) {
+  var showResetConfirm by remember { mutableStateOf(false) }
+
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(16.dp),
@@ -677,6 +593,14 @@ internal fun PerformanceSettingsContent(
           checked = prefs.forceHighRefreshRate,
           onCheckedChange = { viewModel.setForceHighRefreshRate(it) },
           switchTestTag = "force_high_refresh_switch"
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        SettingSwitchRow(
+          title = "Keep Screen Awake in Reader",
+          subtitle = "Prevent display sleep while reading PDF or EPUB books",
+          checked = prefs.keepScreenAwakeInReader,
+          onCheckedChange = { viewModel.setKeepScreenAwakeInReader(it) },
+          switchTestTag = "keep_screen_awake_reader_switch"
         )
       }
     }
@@ -732,6 +656,69 @@ internal fun PerformanceSettingsContent(
         }
       }
     }
+
+    item {
+      SettingsSectionCard(title = "Reset") {
+        Text(
+          text = "Restore all app preferences to defaults without deleting your downloads, favorites, collections, or Archive.org sign-in.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        OutlinedButton(
+          onClick = { showResetConfirm = true },
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("reset_settings_defaults_btn")
+        ) {
+          Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(8.dp))
+          Text("Reset Settings to Defaults")
+        }
+      }
+    }
+
+    item { Spacer(Modifier.height(10.dp)) }
+  }
+
+  if (showResetConfirm) {
+    AlertDialog(
+      onDismissRequest = { showResetConfirm = false },
+      icon = {
+        Icon(
+          imageVector = Icons.Default.RestartAlt,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.error
+        )
+      },
+      title = { Text("Reset settings?") },
+      text = {
+        Text(
+          "This restores Theme, Player, Search, Reader, Network/Proxy, Download, and Update preferences to their defaults.\n\nYour offline downloads, favorites, collections, bookmarks, and account login will NOT be deleted."
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showResetConfirm = false
+            viewModel.resetSettingsToDefaults()
+          },
+          colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError
+          ),
+          modifier = Modifier.testTag("confirm_reset_settings_btn")
+        ) {
+          Text("Reset")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showResetConfirm = false }) {
+          Text("Cancel")
+        }
+      }
+    )
   }
 }
 

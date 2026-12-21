@@ -80,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.domain.model.AppPreferences
@@ -117,6 +118,7 @@ fun SearchScreen(
   onToggleFavorite: (ArchiveItem) -> Unit,
   onShareItem: (ArchiveItem) -> Unit,
   onOpenOnWeb: (ArchiveItem) -> Unit,
+  bottomContentPadding: Dp = 16.dp,
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -436,7 +438,7 @@ fun SearchScreen(
         !uiState.hasSearched -> {
           LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             if (history.isNotEmpty()) {
@@ -500,7 +502,8 @@ fun SearchScreen(
             title = "No matching items",
             subtitle = "Try broader keywords or adjust your active filters.",
             actionLabel = "Adjust Filters",
-            onAction = { showFiltersSheet = true }
+            onAction = { showFiltersSheet = true },
+            modifier = Modifier.padding(bottom = bottomContentPadding)
           )
         }
         isGrid -> {
@@ -511,7 +514,7 @@ fun SearchScreen(
             modifier = Modifier
               .fillMaxSize()
               .testTag("search_results_grid"),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
             horizontalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp),
             verticalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp)
           ) {
@@ -551,7 +554,7 @@ fun SearchScreen(
             modifier = Modifier
               .fillMaxSize()
               .testTag("search_results_list"),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
             verticalArrangement = Arrangement.spacedBy(preferences.itemSpacingDp.dp)
           ) {
             items(

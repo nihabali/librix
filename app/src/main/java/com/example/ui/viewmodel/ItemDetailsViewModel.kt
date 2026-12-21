@@ -12,6 +12,7 @@ import com.example.domain.model.ItemMetadata
 import com.example.download.DownloadManagerController
 import com.example.repository.ArchiveRepository
 import com.example.repository.LibraryRepository
+import com.example.settings.SettingsDataStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +26,8 @@ class ItemDetailsViewModel(
   private val archiveRepository: ArchiveRepository,
   private val libraryRepository: LibraryRepository,
   private val downloadManager: DownloadManagerController,
-  private val authManager: ArchiveAuthManager? = null
+  private val authManager: ArchiveAuthManager? = null,
+  private val settingsDataStore: SettingsDataStore? = null
 ) : ViewModel() {
 
   private val _metadataState = MutableStateFlow<AppResult<ItemMetadata>>(AppResult.Loading)
@@ -54,7 +56,7 @@ class ItemDetailsViewModel(
     viewModelScope.launch {
       val result = archiveRepository.getItemMetadata(identifier)
       _metadataState.value = result
-      if (result is AppResult.Success) {
+      if (result is AppResult.Success && settingsDataStore?.getCurrent()?.saveViewingHistory != false) {
         val m = result.data
         libraryRepository.recordViewed(
           ArchiveItem(

@@ -149,6 +149,8 @@ class MediaPlaybackController(
     })
   }
 
+  private var skipSilenceOverriddenByApp: Boolean = false
+
   private fun syncAudioEffectsFromService(mc: MediaController) {
     val cmd = SessionCommand(LibrixPlaybackService.ACTION_GET_AUDIO_EFFECTS, Bundle.EMPTY)
     val future = mc.sendCustomCommand(cmd, Bundle.EMPTY)
@@ -159,7 +161,11 @@ class MediaPlaybackController(
           val extras = result.extras
           _state.update {
             it.copy(
-              skipSilenceEnabled = extras.getBoolean(LibrixPlaybackService.EXTRA_ENABLED, it.skipSilenceEnabled),
+              skipSilenceEnabled = if (skipSilenceOverriddenByApp) {
+                it.skipSilenceEnabled
+              } else {
+                extras.getBoolean(LibrixPlaybackService.EXTRA_ENABLED, it.skipSilenceEnabled)
+              },
               loudnessBoostDb = (extras.getInt(LibrixPlaybackService.EXTRA_GAIN_MB, it.loudnessBoostDb * 100) / 100)
                 .coerceIn(0, 15),
               loudnessSupported = extras.getBoolean(LibrixPlaybackService.EXTRA_SUPPORTED, true)
@@ -240,6 +246,7 @@ class MediaPlaybackController(
         }
         mc.setMediaItems(mediaItems, startIdx, savedPos)
         mc.setPlaybackParameters(PlaybackParameters(prefs.defaultPlaybackSpeed, currentPitch))
+        setSkipSilence(prefs.audioSkipSilenceDefault)
         mc.prepare()
         mc.play()
         startTicker()
@@ -359,6 +366,7 @@ class MediaPlaybackController(
   }
 
   fun setSkipSilence(enabled: Boolean) {
+    skipSilenceOverriddenByApp = true
     _state.update { it.copy(skipSilenceEnabled = enabled) }
     val mc = controller ?: return
     if (!mc.isConnected) return

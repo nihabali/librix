@@ -39,14 +39,14 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.filled.VideoSettings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -88,6 +88,7 @@ import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.CustomPaletteDialog
 import com.example.ui.viewmodel.SettingsViewModel
 import com.example.ui.viewmodel.StorageStats
+import java.util.Locale
 import kotlinx.coroutines.launch
 
 private enum class SettingsCategory(
@@ -95,9 +96,12 @@ private enum class SettingsCategory(
   val icon: ImageVector
 ) {
   APPEARANCE("Appearance & Layout", Icons.Default.Palette),
+  VIDEO_PLAYER("Video Player", Icons.Default.VideoSettings),
+  AUDIO_PLAYER("Audio Player", Icons.Default.Headphones),
+  READER_TYPOGRAPHY("Reader & Typography", Icons.AutoMirrored.Filled.MenuBook),
+  SEARCH_PRIVACY("Search & History", Icons.Default.Search),
   NETWORK("Network, DNS & Proxy", Icons.Default.Public),
   DOWNLOADS_STORAGE("Downloads & Storage", Icons.Default.CloudDownload),
-  READING_PLAYBACK("Reading & Playback", Icons.AutoMirrored.Filled.MenuBook),
   PERFORMANCE("Performance", Icons.Default.Speed),
   UPDATES("App Updates", Icons.Default.SystemUpdate),
   ABOUT("About Librix", Icons.Default.Info)
@@ -206,7 +210,6 @@ fun SettingsScreen(
           stats = stats,
           formatBytes = viewModel::formatBytes,
           onSelectCategory = { activeCategory = it },
-          onOpenDownloads = onOpenDownloads,
           onOpenBackup = onOpenBackup
         )
 
@@ -214,6 +217,26 @@ fun SettingsScreen(
           prefs = prefs,
           viewModel = viewModel,
           onOpenCustomPalette = { showCustomPaletteDialog = true }
+        )
+
+        SettingsCategory.VIDEO_PLAYER -> VideoPlayerSettingsContent(
+          prefs = prefs,
+          viewModel = viewModel
+        )
+
+        SettingsCategory.AUDIO_PLAYER -> AudioPlayerSettingsContent(
+          prefs = prefs,
+          viewModel = viewModel
+        )
+
+        SettingsCategory.READER_TYPOGRAPHY -> ReaderTypographySettingsContent(
+          prefs = prefs,
+          viewModel = viewModel
+        )
+
+        SettingsCategory.SEARCH_PRIVACY -> SearchPrivacySettingsContent(
+          prefs = prefs,
+          viewModel = viewModel
         )
 
         SettingsCategory.NETWORK -> NetworkSettingsContent(
@@ -232,13 +255,7 @@ fun SettingsScreen(
               notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
           },
-          onOpenDownloads = onOpenDownloads,
-          onOpenBackup = onOpenBackup
-        )
-
-        SettingsCategory.READING_PLAYBACK -> ReadingPlaybackSettingsContent(
-          prefs = prefs,
-          viewModel = viewModel
+          onOpenDownloads = onOpenDownloads
         )
 
         SettingsCategory.PERFORMANCE -> PerformanceSettingsContent(
@@ -336,7 +353,6 @@ private fun SettingsHubContent(
   stats: StorageStats,
   formatBytes: (Long) -> String,
   onSelectCategory: (SettingsCategory) -> Unit,
-  onOpenDownloads: () -> Unit,
   onOpenBackup: () -> Unit
 ) {
   val iconVariant = remember(prefs.appIconVariantId) { AppIconVariant.fromId(prefs.appIconVariantId) }
@@ -349,14 +365,18 @@ private fun SettingsHubContent(
       )
     )
   }
-  val proxyChipText = if (prefs.proxyMode == ProxyMode.NONE) "Proxy Off" else prefs.proxyMode.label
+  val dnsProxyStatus = if (prefs.proxyMode == ProxyMode.NONE) {
+    prefs.dnsProvider.label
+  } else {
+    "${prefs.dnsProvider.label} • ${prefs.proxyMode.label}"
+  }
 
   LazyColumn(
     modifier = Modifier.fillMaxSize(),
     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(16.dp)
   ) {
-    // 1. Top compact status summary card
+    // Single compact read-only App Status Hero Card (zero duplicate clickable cards)
     item {
       Surface(
         shape = RoundedCornerShape(24.dp),
@@ -383,15 +403,25 @@ private fun SettingsHubContent(
                 .clip(RoundedCornerShape(14.dp))
             )
             Column(modifier = Modifier.weight(1f)) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Text(
+                  text = "Librix v${BuildConfig.VERSION_NAME}",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+                StatusPillChip(
+                  text = prefs.autoUpdateChannel.label,
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+              }
               Text(
-                text = "Librix v${BuildConfig.VERSION_NAME}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-              )
-              Text(
-                text = "${formatBytes(stats.cacheBytes)} cache • ${formatBytes(stats.offlineDownloadsBytes)} offline",
+                text = "Privacy-first Internet Archive client",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -405,16 +435,16 @@ private fun SettingsHubContent(
           ) {
             StatusPillChip(
               text = prefs.themeMode.label,
-              containerColor = MaterialTheme.colorScheme.primaryContainer,
-              contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-            StatusPillChip(
-              text = prefs.dnsProvider.label,
               containerColor = MaterialTheme.colorScheme.secondaryContainer,
               contentColor = MaterialTheme.colorScheme.onSecondaryContainer
             )
             StatusPillChip(
-              text = proxyChipText,
+              text = dnsProxyStatus,
+              containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+              contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            StatusPillChip(
+              text = "${formatBytes(stats.cacheBytes)} cache",
               containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
               contentColor = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -423,55 +453,7 @@ private fun SettingsHubContent(
       }
     }
 
-    // 2. 2×2 Quick Access Grid Cards
-    item {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-          QuickAccessCard(
-            title = "Downloads",
-            subtitle = formatBytes(stats.offlineDownloadsBytes),
-            icon = Icons.Default.Download,
-            tint = MaterialTheme.colorScheme.primary,
-            onClick = onOpenDownloads,
-            modifier = Modifier.weight(1f).testTag("settings_quick_downloads")
-          )
-          QuickAccessCard(
-            title = "Backup & Restore",
-            subtitle = "Export or import",
-            icon = Icons.Default.Backup,
-            tint = MaterialTheme.colorScheme.tertiary,
-            onClick = onOpenBackup,
-            modifier = Modifier.weight(1f).testTag("settings_quick_backup")
-          )
-        }
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-          QuickAccessCard(
-            title = "Performance",
-            subtitle = if (prefs.forceHighRefreshRate) "High refresh" else "System refresh",
-            icon = Icons.Default.Speed,
-            tint = MaterialTheme.colorScheme.secondary,
-            onClick = { onSelectCategory(SettingsCategory.PERFORMANCE) },
-            modifier = Modifier.weight(1f).testTag("settings_quick_performance")
-          )
-          QuickAccessCard(
-            title = "Updates",
-            subtitle = if (prefs.autoCheckUpdates) "Auto • ${prefs.autoUpdateChannel.label}" else prefs.autoUpdateChannel.label,
-            icon = Icons.Default.SystemUpdate,
-            tint = MaterialTheme.colorScheme.primary,
-            onClick = { onSelectCategory(SettingsCategory.UPDATES) },
-            modifier = Modifier.weight(1f).testTag("settings_quick_updates")
-          )
-        }
-      }
-    }
-
-    // 3. Grouped Settings Sections
+    // Personalization
     item {
       SettingsGroupContainer(title = "Personalization") {
         GroupedSettingsRow(
@@ -487,10 +469,60 @@ private fun SettingsHubContent(
       }
     }
 
+    // Playback & Reading
+    item {
+      SettingsGroupContainer(title = "Playback & Reading") {
+        GroupedSettingsRow(
+          title = SettingsCategory.VIDEO_PLAYER.title,
+          subtitle = "Skip ${prefs.videoSeekSkipSeconds}s • ${prefs.videoDefaultAspectMode.label} • Boost ${String.format(Locale.US, "%.1f", prefs.holdSpeedBoost)}×",
+          badgeText = if (prefs.videoKeepScreenAwake) "Awake" else null,
+          icon = SettingsCategory.VIDEO_PLAYER.icon,
+          iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+          iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.VIDEO_PLAYER) },
+          testTag = "settings_cat_video_player"
+        )
+        GroupDivider()
+        GroupedSettingsRow(
+          title = SettingsCategory.AUDIO_PLAYER.title,
+          subtitle = "Speed ${String.format(Locale.US, "%.1f", prefs.defaultPlaybackSpeed)}× • Skip ${prefs.audioSkipSeconds}s • Timer ${prefs.defaultSleepTimerMinutes}m",
+          badgeText = if (prefs.audioSkipSilenceDefault) "Skip Silence" else null,
+          icon = SettingsCategory.AUDIO_PLAYER.icon,
+          iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+          iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.AUDIO_PLAYER) },
+          testTag = "settings_cat_audio_player"
+        )
+        GroupDivider()
+        GroupedSettingsRow(
+          title = SettingsCategory.READER_TYPOGRAPHY.title,
+          subtitle = "${prefs.readerFontFamily.label} • ${prefs.readerFontSizeSp}sp • Scale ${String.format(Locale.US, "%.2f", prefs.uiTextScale)}×",
+          badgeText = null,
+          icon = SettingsCategory.READER_TYPOGRAPHY.icon,
+          iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+          iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.READER_TYPOGRAPHY) },
+          testTag = "settings_cat_reader_typography"
+        )
+      }
+    }
+
+    // Discovery & Privacy
     item {
       val proxySummary = if (prefs.proxyMode == ProxyMode.NONE) "Proxy Off"
       else "${prefs.proxyMode.label} (${prefs.proxyHost})"
-      SettingsGroupContainer(title = "Connectivity") {
+      SettingsGroupContainer(title = "Discovery & Privacy") {
+        GroupedSettingsRow(
+          title = SettingsCategory.SEARCH_PRIVACY.title,
+          subtitle = "${prefs.searchViewMode.label} • ${prefs.searchDefaultScope.label} • ${if (prefs.saveSearchHistory) "History On" else "History Off"}",
+          badgeText = if (prefs.searchDefaultPublicOnly) "Public" else null,
+          icon = SettingsCategory.SEARCH_PRIVACY.icon,
+          iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+          iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.SEARCH_PRIVACY) },
+          testTag = "settings_cat_search_privacy"
+        )
+        GroupDivider()
         GroupedSettingsRow(
           title = SettingsCategory.NETWORK.title,
           subtitle = "${prefs.dnsProvider.label} • $proxySummary",
@@ -504,22 +536,9 @@ private fun SettingsHubContent(
       }
     }
 
+    // Storage & Data
     item {
-      SettingsGroupContainer(title = "Media & Storage") {
-        GroupedSettingsRow(
-          title = SettingsCategory.READING_PLAYBACK.title,
-          subtitle = "Font ${prefs.readerFontSizeSp}sp • Speed ${String.format("%.1f", prefs.defaultPlaybackSpeed)}×",
-          badgeText = if (prefs.autoResumeMedia) "Resume" else null,
-          icon = SettingsCategory.READING_PLAYBACK.icon,
-          iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
-          iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
-          onClick = { onSelectCategory(SettingsCategory.READING_PLAYBACK) },
-          testTag = "settings_cat_reading_playback"
-        )
-        HorizontalDivider(
-          modifier = Modifier.padding(horizontal = 16.dp),
-          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        )
+      SettingsGroupContainer(title = "Storage & Data") {
         GroupedSettingsRow(
           title = SettingsCategory.DOWNLOADS_STORAGE.title,
           subtitle = "${formatBytes(stats.cacheBytes)} cache • ${formatBytes(stats.offlineDownloadsBytes)} offline",
@@ -530,10 +549,7 @@ private fun SettingsHubContent(
           onClick = { onSelectCategory(SettingsCategory.DOWNLOADS_STORAGE) },
           testTag = "settings_cat_downloads_storage"
         )
-        HorizontalDivider(
-          modifier = Modifier.padding(horizontal = 16.dp),
-          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        )
+        GroupDivider()
         GroupedSettingsRow(
           title = "Backup & Restore",
           subtitle = "Save or restore library, bookmarks & settings",
@@ -547,11 +563,12 @@ private fun SettingsHubContent(
       }
     }
 
+    // System & Info
     item {
       SettingsGroupContainer(title = "System & Info") {
         GroupedSettingsRow(
           title = SettingsCategory.PERFORMANCE.title,
-          subtitle = if (prefs.forceHighRefreshRate) "High refresh rate enabled" else "Using system refresh rate",
+          subtitle = if (prefs.forceHighRefreshRate) "High refresh rate enabled" else "System refresh rate • Reset defaults",
           badgeText = if (prefs.fastCacheMode) "Fast Cache" else null,
           icon = SettingsCategory.PERFORMANCE.icon,
           iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -559,10 +576,7 @@ private fun SettingsHubContent(
           onClick = { onSelectCategory(SettingsCategory.PERFORMANCE) },
           testTag = "settings_cat_performance"
         )
-        HorizontalDivider(
-          modifier = Modifier.padding(horizontal = 16.dp),
-          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        )
+        GroupDivider()
         GroupedSettingsRow(
           title = SettingsCategory.UPDATES.title,
           subtitle = "Auto-check ${if (prefs.autoCheckUpdates) "On" else "Off"} • Stable & Beta channels",
@@ -573,10 +587,7 @@ private fun SettingsHubContent(
           onClick = { onSelectCategory(SettingsCategory.UPDATES) },
           testTag = "settings_cat_updates"
         )
-        HorizontalDivider(
-          modifier = Modifier.padding(horizontal = 16.dp),
-          color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-        )
+        GroupDivider()
         GroupedSettingsRow(
           title = SettingsCategory.ABOUT.title,
           subtitle = "Librix v${BuildConfig.VERSION_NAME} • Open-source & ad-free",
@@ -594,6 +605,14 @@ private fun SettingsHubContent(
       Spacer(Modifier.height(12.dp))
     }
   }
+}
+
+@Composable
+private fun GroupDivider() {
+  HorizontalDivider(
+    modifier = Modifier.padding(horizontal = 16.dp),
+    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+  )
 }
 
 @Composable
@@ -615,61 +634,6 @@ private fun StatusPillChip(
       softWrap = false,
       modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
     )
-  }
-}
-
-@Composable
-private fun QuickAccessCard(
-  title: String,
-  subtitle: String,
-  icon: ImageVector,
-  tint: Color,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier
-) {
-  Card(
-    onClick = onClick,
-    shape = RoundedCornerShape(20.dp),
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    modifier = modifier
-  ) {
-    Column(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(14.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-      Box(
-        modifier = Modifier
-          .size(38.dp)
-          .clip(RoundedCornerShape(12.dp))
-          .background(tint.copy(alpha = 0.14f)),
-        contentAlignment = Alignment.Center
-      ) {
-        Icon(
-          imageVector = icon,
-          contentDescription = null,
-          tint = tint,
-          modifier = Modifier.size(20.dp)
-        )
-      }
-      Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(
-          text = title,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
-        Text(
-          text = subtitle,
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis
-        )
-      }
-    }
   }
 }
 

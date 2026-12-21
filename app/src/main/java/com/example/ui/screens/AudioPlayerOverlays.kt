@@ -577,6 +577,7 @@ internal fun AudioMoreActionsSheet(
   state: PlaybackUiState,
   bookmarksCount: Int,
   canDownload: Boolean,
+  skipSeconds: Int = 15,
   onSkipBack10: () -> Unit,
   onSkipForward30: () -> Unit,
   onToggleSkipSilence: (Boolean) -> Unit,
@@ -610,12 +611,12 @@ internal fun AudioMoreActionsSheet(
         OutlinedButton(onClick = onSkipBack10, modifier = Modifier.weight(1f)) {
           Icon(Icons.Default.Replay10, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("-10s", maxLines = 1)
+          Text("-${skipSeconds}s", maxLines = 1)
         }
         OutlinedButton(onClick = onSkipForward30, modifier = Modifier.weight(1f)) {
           Icon(Icons.Default.Forward30, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("+30s", maxLines = 1)
+          Text("+${skipSeconds}s", maxLines = 1)
         }
         OutlinedButton(onClick = { onDismiss(); onOpenJumpToTime() }, modifier = Modifier.weight(1f)) {
           Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -821,6 +822,7 @@ internal fun AudioMoreActionsSheet(
 internal fun AudioSleepTimerDialog(
   sleepTimerRemainingSec: Int?,
   sleepAtEndOfTrack: Boolean,
+  defaultMinutes: Int = 30,
   onSelectMinutes: (Int?) -> Unit,
   onSelectEndOfTrack: () -> Unit,
   onDismiss: () -> Unit
@@ -854,14 +856,19 @@ internal fun AudioSleepTimerDialog(
           modifier = Modifier.testTag("audio_sleep_end_of_track_btn")
         )
         minuteOptions.forEach { min ->
+          val isDefault = min == defaultMinutes
           OutlinedButton(
             onClick = {
               onSelectMinutes(min)
               onDismiss()
             },
+            border = if (isDefault) BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary) else null,
             modifier = Modifier.fillMaxWidth()
           ) {
-            Text("$min minutes")
+            Text(
+              text = if (isDefault) "$min minutes (Default)" else "$min minutes",
+              fontWeight = if (isDefault) FontWeight.SemiBold else FontWeight.Normal
+            )
           }
         }
       }

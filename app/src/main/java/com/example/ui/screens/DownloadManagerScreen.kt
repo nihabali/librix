@@ -85,6 +85,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.FormatUtils
@@ -103,6 +104,7 @@ fun DownloadManagerScreen(
   viewModel: LibraryViewModel,
   onBack: () -> Unit,
   onOpenDownloadedTask: (DownloadTaskEntity) -> Unit,
+  bottomContentPadding: Dp = 16.dp,
   modifier: Modifier = Modifier
 ) {
   val active by viewModel.activeDownloads.collectAsStateWithLifecycle()
@@ -233,12 +235,13 @@ fun DownloadManagerScreen(
             "Queued, downloading, paused, or failed tasks appear here with live speed & thread diagnostics."
           } else {
             "Finished offline books, images, videos, audio, ZIP archives, and APKs appear organized here."
-          }
+          },
+          modifier = Modifier.padding(bottom = bottomContentPadding)
         )
       } else {
         LazyColumn(
           modifier = Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(16.dp),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
           verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
           items(

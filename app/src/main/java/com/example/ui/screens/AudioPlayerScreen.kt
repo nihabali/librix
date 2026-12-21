@@ -136,6 +136,9 @@ fun AudioPlayerScreen(
   settingsDataStore: SettingsDataStore? = null,
   holdSpeedBoost: Float = 2.0f,
   dynamicArtworkColors: Boolean = true,
+  audioSkipSeconds: Int = 15,
+  swipeArtworkToSkip: Boolean = true,
+  defaultSleepTimerMinutes: Int = 30,
   onBack: () -> Unit,
   modifier: Modifier = Modifier
 ) {
@@ -345,8 +348,8 @@ fun AudioPlayerScreen(
             modifier = Modifier
               .fillMaxWidth()
               .height(maxArtworkSize + 20.dp)
-              .pointerInput(state.playlist.size, state.currentIndex) {
-                val canSwipe = state.playlist.size > 1
+              .pointerInput(state.playlist.size, state.currentIndex, swipeArtworkToSkip) {
+                val canSwipe = swipeArtworkToSkip && state.playlist.size > 1
                 detectHorizontalDragGestures(
                   onDragStart = {
                     isArtworkDragging = true
@@ -839,12 +842,14 @@ fun AudioPlayerScreen(
 
     if (showMoreSheet) {
       val currentTrack = state.playlist.getOrNull(state.currentIndex)
+      val skipMs = audioSkipSeconds.coerceIn(5, 60) * 1000L
       AudioMoreActionsSheet(
         state = state,
         bookmarksCount = trackBookmarks.size,
         canDownload = downloadManager != null && currentTrack != null,
-        onSkipBack10 = { mediaController.seekTo((state.positionMs - 10_000L).coerceAtLeast(0L)) },
-        onSkipForward30 = { mediaController.seekTo(state.positionMs + 30_000L) },
+        skipSeconds = audioSkipSeconds,
+        onSkipBack10 = { mediaController.seekTo((state.positionMs - skipMs).coerceAtLeast(0L)) },
+        onSkipForward30 = { mediaController.seekTo(state.positionMs + skipMs) },
         onToggleSkipSilence = { enabled ->
           mediaController.setSkipSilence(enabled)
           toastMsg = if (enabled) "Skip silence enabled" else "Skip silence off"
@@ -885,6 +890,7 @@ fun AudioPlayerScreen(
       AudioSleepTimerDialog(
         sleepTimerRemainingSec = state.sleepTimerRemainingSec,
         sleepAtEndOfTrack = state.sleepAtEndOfTrack,
+        defaultMinutes = defaultSleepTimerMinutes,
         onSelectMinutes = { min ->
           mediaController.setSleepTimer(min)
           toastMsg = if (min == null) "Sleep timer off" else "Sleep in $min min"

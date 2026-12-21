@@ -5,6 +5,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -67,6 +72,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,6 +82,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -95,6 +102,8 @@ import com.example.ui.components.ItemDetailsLoadingSkeleton
 import com.example.ui.components.mediaTypeDisplayLabel
 import com.example.ui.viewmodel.ItemDetailsViewModel
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -108,6 +117,7 @@ fun ItemDetailsScreen(
   onShare: (String, String) -> Unit,
   onOpenOnWeb: (String) -> Unit,
   onOpenDownloads: () -> Unit,
+  bottomContentPadding: Dp = 16.dp,
   modifier: Modifier = Modifier
 ) {
   val metaState by viewModel.metadataState.collectAsStateWithLifecycle()
@@ -121,8 +131,10 @@ fun ItemDetailsScreen(
   var showDownloadPicker by remember { mutableStateOf(false) }
   var showReadPicker by remember { mutableStateOf(false) }
   var previewImageFile by remember { mutableStateOf<ArchiveFile?>(null) }
-  var filesExpanded by remember { mutableStateOf(false) }
-  var reviewsExpanded by remember { mutableStateOf(false) }
+  var showInlineFileSearch by remember { mutableStateOf(false) }
+  var showFilesSheet by remember { mutableStateOf(false) }
+  var showReviewsSheet by remember { mutableStateOf(false) }
+  var initialReviewIndex by remember { mutableStateOf<Int?>(null) }
   var fileQuery by remember { mutableStateOf("") }
   var pendingDownloadFile by remember { mutableStateOf<ArchiveFile?>(null) }
 
@@ -187,28 +199,56 @@ fun ItemDetailsScreen(
       )
       is AppResult.Success -> {
         val meta = res.data
-        val readableEpubs = meta.files.filter { it.isEpub }
-        val readablePdfs = meta.files.filter { it.isPdf }
-        val audioFiles = meta.files.filter { it.isAudio }
-        val videoFiles = meta.files.filter { it.isVideo }
-        val subtitleFiles = meta.files.filter { it.isSubtitle }
-        val hasPrivateFiles = meta.files.any { it.isPrivate }
-        val isCdlLendingBook = meta.isRestricted && meta.collections.any {
-          it.equals("inlibrary", ignoreCase = true) || it.equals("printdisabled", ignoreCase = true)
+        val readableEpubs = remember(meta.files) { meta.files.filter { it.isEpub } }
+        val readablePdfs = remember(meta.files) { meta.files.filter { it.isPdf } }
+        val audioFiles = remember(meta.files) { meta.files.filter { it.isAudio } }
+        val videoFiles = remember(meta.files) { meta.files.filter { it.isVideo } }
+        val subtitleFiles = remember(meta.files) { meta.files.filter { it.isSubtitle } }
+        val hasPrivateFiles = remember(meta.files) { meta.files.any { it.isPrivate } }
+        val isCdlLendingBook = remember(meta.isRestricted, meta.collections) {
+          meta.isRestricted && meta.collections.any {
+            it.equals("inlibrary", ignoreCase = true) || it.equals("printdisabled", ignoreCase = true)
+          }
         }
         val canAccessRestricted = !meta.isDark && (!meta.isRestricted || isSignedIn)
-        val downloadableFiles = meta.files.filter { (!it.isPrivate || isSignedIn) && it.sizeBytes >= 0 }
+        val downloadableFiles = remember(meta.files, isSignedIn) {
+          meta.files.filter { (!it.isPrivate || isSignedIn) && it.sizeBytes >= 0 }
+        }
 
-        val localFilesMap: Map<String, File> = downloadsMap.mapNotNull { (name, task) ->
-          val f = File(task.localFilePath)
-          if (task.state == DownloadState.COMPLETED.id && f.exists()) name to f else null
-        }.toMap()
+        val localFilesMap: Map<String, File> = remember(downloadsMap) {
+          downloadsMap.mapNotNull { (name, task) ->
+            val f = File(task.localFilePath)
+            if (task.state == DownloadState.COMPLETED.id && f.exists()) name to f else null
+          }.toMap()
+        }
+
+        val inlineFilteringActive = showInlineFileSearch && fileQuery.isNotBlank()
+        val inlineMatches by produceState(
+          initialValue = remember(meta.files) { meta.files.take(5) },
+          key1 = meta.files,
+          key2 = inlineFilteringActive,
+          key3 = fileQuery
+        ) {
+          if (!inlineFilteringActive) {
+            value = meta.files.take(5)
+          } else {
+            val q = fileQuery.trim()
+            value = withContext(Dispatchers.Default) {
+              meta.files.filter { f ->
+                f.name.contains(q, ignoreCase = true) ||
+                  (f.title?.contains(q, ignoreCase = true) == true) ||
+                  f.format.contains(q, ignoreCase = true)
+              }
+            }
+          }
+        }
+        val visibleInlineFiles = if (inlineFilteringActive) inlineMatches.take(8) else meta.files.take(5)
 
         LazyColumn(
           modifier = Modifier
             .fillMaxSize()
             .padding(innerPadding),
-          contentPadding = PaddingValues(16.dp),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
           verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
           // Header Card
@@ -525,91 +565,21 @@ fun ItemDetailsScreen(
             }
           }
 
-          // Community Reviews & Comments
-          item {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-              ) {
-                Icon(
-                  imageVector = Icons.Default.ChatBubbleOutline,
-                  contentDescription = null,
-                  tint = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(18.dp)
-                )
-                Text(
-                  text = "Reviews & Comments (${maxOf(meta.reviewCount, meta.reviews.size)})",
-                  style = MaterialTheme.typography.titleMedium
-                )
+          // Community Reviews & Comments (compact peeking horizontal preview + full bottom sheet)
+          item(key = "reviews_preview_section") {
+            ReviewsPreviewSection(
+              reviews = meta.reviews,
+              avgRating = meta.avgRating,
+              totalReviewCount = meta.reviewCount,
+              onOpenAll = { index ->
+                initialReviewIndex = index
+                showReviewsSheet = true
               }
-              if (meta.avgRating != null && meta.avgRating > 0f) {
-                Row(
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                  Icon(
-                    imageVector = Icons.Default.Star,
-                    contentDescription = "Average rating",
-                    tint = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.size(16.dp)
-                  )
-                  Text(
-                    text = String.format(java.util.Locale.US, "%.1f / 5", meta.avgRating),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold
-                  )
-                }
-              }
-            }
+            )
           }
 
-          if (meta.reviews.isEmpty()) {
-            item {
-              Text(
-                text = "No community reviews yet on Internet Archive.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-              )
-            }
-          } else {
-            val visibleReviews = if (reviewsExpanded) meta.reviews else meta.reviews.take(5)
-            itemsIndexed(
-              items = visibleReviews,
-              key = { idx, r -> "rev_${idx}_${r.reviewer}_${r.date}" },
-              contentType = { _, _ -> "review_card" }
-            ) { _, review ->
-              ReviewCard(review = review)
-            }
-            if (meta.reviews.size > 5) {
-              item {
-                OutlinedButton(
-                  onClick = { reviewsExpanded = !reviewsExpanded },
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("details_toggle_reviews_btn")
-                ) {
-                  Icon(
-                    imageVector = if (reviewsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                  )
-                  Spacer(Modifier.width(6.dp))
-                  Text(
-                    if (reviewsExpanded) "Show fewer reviews"
-                    else "View all ${meta.reviews.size} reviews"
-                  )
-                }
-              }
-            }
-          }
-
-          // Available Files (collapsed to first 5 by default)
-          item {
+          // Available Files (compact top 5 preview, inline search top 8, full ModalBottomSheet for 2,000+ files)
+          item(key = "available_files_header") {
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
@@ -617,39 +587,62 @@ fun ItemDetailsScreen(
             ) {
               Text(
                 text = "Available Files (${meta.files.size})",
-                style = MaterialTheme.typography.titleMedium
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f)
               )
-              if (downloadsMap.isNotEmpty()) {
-                TextButton(onClick = onOpenDownloads) { Text("Downloads") }
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                if (meta.files.size > 5) {
+                  IconButton(
+                    onClick = {
+                      showInlineFileSearch = !showInlineFileSearch
+                      if (!showInlineFileSearch) fileQuery = ""
+                    },
+                    modifier = Modifier.testTag("details_inline_file_search_btn")
+                  ) {
+                    Icon(
+                      imageVector = if (showInlineFileSearch) Icons.Default.Close else Icons.Default.Search,
+                      contentDescription = if (showInlineFileSearch) "Close file search" else "Search files"
+                    )
+                  }
+                }
+                if (downloadsMap.isNotEmpty()) {
+                  TextButton(onClick = onOpenDownloads) { Text("Downloads") }
+                }
               }
             }
           }
 
-          if (filesExpanded && meta.files.size > 10) {
-            item {
-              OutlinedTextField(
-                value = fileQuery,
-                onValueChange = { fileQuery = it },
-                placeholder = { Text("Filter ${meta.files.size} files…") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                trailingIcon = {
-                  if (fileQuery.isNotEmpty()) {
-                    IconButton(onClick = { fileQuery = "" }) {
-                      Icon(Icons.Default.Close, contentDescription = "Clear filter", modifier = Modifier.size(18.dp))
+          if (meta.files.size > 5) {
+            item(key = "available_files_inline_search") {
+              AnimatedVisibility(
+                visible = showInlineFileSearch,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+              ) {
+                OutlinedTextField(
+                  value = fileQuery,
+                  onValueChange = { fileQuery = it },
+                  placeholder = { Text("Filter ${meta.files.size} files by name or format…") },
+                  leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                  trailingIcon = {
+                    if (fileQuery.isNotEmpty()) {
+                      IconButton(onClick = { fileQuery = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear filter", modifier = Modifier.size(18.dp))
+                      }
                     }
-                  }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("details_file_filter_input")
-              )
+                  },
+                  singleLine = true,
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("details_file_filter_input")
+                )
+              }
             }
           }
 
           if (meta.files.isEmpty()) {
-            item {
+            item(key = "available_files_empty") {
               Text(
                 text = "No publicly downloadable files listed for this item.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -657,20 +650,8 @@ fun ItemDetailsScreen(
               )
             }
           } else {
-            val filteredFiles = if (filesExpanded && fileQuery.isNotBlank()) {
-              val q = fileQuery.trim()
-              meta.files.filter { f ->
-                f.name.contains(q, ignoreCase = true) ||
-                  (f.title?.contains(q, ignoreCase = true) == true) ||
-                  f.format.contains(q, ignoreCase = true)
-              }
-            } else {
-              meta.files
-            }
-            val visibleFiles = if (filesExpanded) filteredFiles else filteredFiles.take(5)
-
             items(
-              items = visibleFiles,
+              items = visibleInlineFiles,
               key = { it.name },
               contentType = { "file_row" }
             ) { file ->
@@ -695,8 +676,8 @@ fun ItemDetailsScreen(
               )
             }
 
-            if (filesExpanded && filteredFiles.isEmpty()) {
-              item {
+            if (inlineFilteringActive && inlineMatches.isEmpty()) {
+              item(key = "available_files_no_match") {
                 Text(
                   text = "No files match \"$fileQuery\".",
                   style = MaterialTheme.typography.bodySmall,
@@ -707,26 +688,26 @@ fun ItemDetailsScreen(
             }
 
             if (meta.files.size > 5) {
-              item {
+              item(key = "available_files_browse_all_btn") {
+                val btnLabel = if (inlineFilteringActive) {
+                  "View all ${inlineMatches.size} matches"
+                } else {
+                  "Browse all ${meta.files.size} files"
+                }
                 OutlinedButton(
-                  onClick = {
-                    filesExpanded = !filesExpanded
-                    if (!filesExpanded) fileQuery = ""
-                  },
+                  onClick = { showFilesSheet = true },
+                  enabled = !inlineFilteringActive || inlineMatches.isNotEmpty(),
                   modifier = Modifier
                     .fillMaxWidth()
                     .testTag("details_toggle_files_btn")
                 ) {
                   Icon(
-                    imageVector = if (filesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    imageVector = Icons.Default.Search,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                   )
                   Spacer(Modifier.width(6.dp))
-                  Text(
-                    if (filesExpanded) "Show fewer files"
-                    else "View all ${meta.files.size} files"
-                  )
+                  Text(btnLabel)
                 }
               }
             }
@@ -769,48 +750,55 @@ fun ItemDetailsScreen(
           )
         }
 
-        // Download format picker dialog
+        // Searchable Download format picker dialog
         if (showDownloadPicker) {
-          AlertDialog(
-            onDismissRequest = { showDownloadPicker = false },
-            title = { Text("Download Format") },
-            text = {
-              LazyColumn(
-                modifier = Modifier.height(320.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-              ) {
-                items(
-                  items = downloadableFiles,
-                  key = { it.name },
-                  contentType = { "download_option" }
-                ) { f ->
-                  OutlinedButton(
-                    onClick = {
-                      showDownloadPicker = false
-                      startDownloadWithPermission(f)
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                  ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                      Text(
-                        text = f.name.substringAfterLast('/'),
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                      )
-                      Text(
-                        text = "${f.format} • ${FormatUtils.formatBytes(f.sizeBytes)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                      )
-                    }
-                  }
+          SearchableDownloadFormatDialog(
+            downloadableFiles = downloadableFiles,
+            onSelectFile = { f ->
+              showDownloadPicker = false
+              startDownloadWithPermission(f)
+            },
+            onDismiss = { showDownloadPicker = false }
+          )
+        }
+
+        // Full Browse Files ModalBottomSheet (fast for 1,000-2,000+ files)
+        if (showFilesSheet) {
+          ItemFilesSheet(
+            files = meta.files,
+            downloadsMap = downloadsMap,
+            liveStatsMap = liveStatsMap,
+            isRestricted = meta.isRestricted || meta.isDark,
+            canAccessRestricted = canAccessRestricted,
+            isSignedIn = isSignedIn,
+            initialQuery = if (showInlineFileSearch) fileQuery else "",
+            onDownload = { f -> startDownloadWithPermission(f) },
+            onOpenOrPlay = { file ->
+              val localFile = localFilesMap[file.name]
+              when {
+                file.isEpub -> {
+                  showFilesSheet = false
+                  onOpenEpub(meta.identifier, meta.title, file.name, localFile?.absolutePath, meta.thumbnailUrl)
+                }
+                file.isPdf -> {
+                  showFilesSheet = false
+                  onOpenPdf(meta.identifier, meta.title, file.name, localFile?.absolutePath, meta.thumbnailUrl)
+                }
+                file.isAudio -> {
+                  showFilesSheet = false
+                  onPlayAudio(meta, file, localFilesMap)
+                }
+                file.isVideo -> {
+                  showFilesSheet = false
+                  onWatchVideo(meta, file, subtitleFiles, localFile)
+                }
+                file.isImage -> {
+                  showFilesSheet = false
+                  previewImageFile = file
                 }
               }
             },
-            confirmButton = {
-              TextButton(onClick = { showDownloadPicker = false }) { Text("Close") }
-            }
+            onDismiss = { showFilesSheet = false }
           )
         }
       }
@@ -838,6 +826,22 @@ fun ItemDetailsScreen(
             { startDownloadWithPermission(imgFile) }
           } else null,
           onShare = { onShare(imgFile.name.substringAfterLast('/'), FormatUtils.downloadUrlFor(meta.identifier, imgFile.name)) }
+        )
+      }
+    }
+
+    if (showReviewsSheet) {
+      val meta = (metaState as? AppResult.Success)?.data
+      if (meta != null) {
+        ItemReviewsSheet(
+          reviews = meta.reviews,
+          avgRating = meta.avgRating,
+          totalReviewCount = meta.reviewCount,
+          initialReviewIndex = initialReviewIndex,
+          onDismiss = {
+            showReviewsSheet = false
+            initialReviewIndex = null
+          }
         )
       }
     }
@@ -959,74 +963,7 @@ private fun StatBadge(
 }
 
 @Composable
-private fun ReviewCard(review: ArchiveReview) {
-  Card(
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    shape = RoundedCornerShape(12.dp),
-    modifier = Modifier.fillMaxWidth()
-  ) {
-    Column(
-      modifier = Modifier.padding(12.dp),
-      verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-      ) {
-        Text(
-          text = review.reviewer,
-          style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold,
-          maxLines = 1,
-          overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f)
-        )
-        if (review.date.isNotBlank()) {
-          Spacer(Modifier.width(8.dp))
-          Text(
-            text = review.date,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1
-          )
-        }
-      }
-      if (review.stars > 0) {
-        Row(
-          horizontalArrangement = Arrangement.spacedBy(1.dp),
-          verticalAlignment = Alignment.CenterVertically
-        ) {
-          for (s in 1..5) {
-            Icon(
-              imageVector = if (s <= review.stars) Icons.Default.Star else Icons.Default.StarOutline,
-              contentDescription = null,
-              tint = if (s <= review.stars) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outlineVariant,
-              modifier = Modifier.size(14.dp)
-            )
-          }
-        }
-      }
-      if (review.title.isNotBlank()) {
-        Text(
-          text = review.title,
-          style = MaterialTheme.typography.titleSmall,
-          fontWeight = FontWeight.SemiBold
-        )
-      }
-      if (review.body.isNotBlank()) {
-        Text(
-          text = review.body,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurface
-        )
-      }
-    }
-  }
-}
-
-@Composable
-private fun FileRowCard(
+internal fun FileRowCard(
   file: ArchiveFile,
   downloadTask: DownloadTaskEntity?,
   liveStats: DownloadLiveStats? = null,

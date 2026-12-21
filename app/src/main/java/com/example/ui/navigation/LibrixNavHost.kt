@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -37,6 +39,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -45,7 +48,9 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -176,14 +181,41 @@ fun LibrixAppRoot(
     )
   }
   val showBottomNav = currentRoute in topLevelRoutes
+  val showFloatingNav = !useNavigationRail && showBottomNav
   val showMiniPlayer = playbackState.hasActiveMedia && currentRoute !in miniPlayerHiddenRoutes
-  val navHeightPad = if (preferences.showNavLabels) 108.dp else 96.dp
-  val bottomContentPadding = when {
-    showBottomNav && showMiniPlayer -> navHeightPad + 68.dp
-    showBottomNav -> navHeightPad
-    showMiniPlayer -> 92.dp
-    else -> 24.dp
+  val overlayVisible = showFloatingNav || showMiniPlayer
+
+  val density = LocalDensity.current
+  val navBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+  var bottomNavHeightPx by remember { mutableIntStateOf(0) }
+  var miniPlayerHeightPx by remember { mutableIntStateOf(0) }
+
+  val bottomOverlayMargin = 10.dp
+  val overlayStackGap = 8.dp
+  val measuredBottomNavHeight = when {
+    !showFloatingNav -> 0.dp
+    bottomNavHeightPx > 0 -> with(density) { bottomNavHeightPx.toDp() }
+    preferences.showNavLabels -> 64.dp
+    else -> 56.dp
   }
+  val measuredMiniPlayerHeight = when {
+    !showMiniPlayer -> 0.dp
+    miniPlayerHeightPx > 0 -> with(density) { miniPlayerHeightPx.toDp() }
+    else -> 68.dp
+  }
+  val overlayStackHeight = when {
+    showFloatingNav && showMiniPlayer -> measuredBottomNavHeight + overlayStackGap + measuredMiniPlayerHeight + bottomOverlayMargin
+    showFloatingNav -> measuredBottomNavHeight + bottomOverlayMargin
+    showMiniPlayer -> measuredMiniPlayerHeight + bottomOverlayMargin
+    else -> 0.dp
+  }
+  val effectiveOverlayHeight = navBarInset + overlayStackHeight
+  // Full clearance for edge-to-edge screens (contentWindowInsets = WindowInsets(0, 0, 0, 0))
+  val bottomContentPadding = if (overlayVisible) effectiveOverlayHeight + 16.dp else navBarInset + 24.dp
+  // Incremental clearance for sub-screens whose Scaffold already consumes navigationBars insets
+  val subScreenBottomPadding = if (overlayVisible) overlayStackHeight + 16.dp else 16.dp
+  // FAB clearance for LibraryScreen (Scaffold already adds 16.dp default FAB bottom margin)
+  val fabBottomPadding = if (overlayVisible) effectiveOverlayHeight else navBarInset
 
   LaunchedEffect(incomingDeepLink) {
     val link = incomingDeepLink ?: return@LaunchedEffect
@@ -390,7 +422,8 @@ fun LibrixAppRoot(
               onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
               onToggleFavorite = { item -> homeVm.toggleFavorite(item) },
               onShareItem = { item -> shareItem(item.title, FormatUtils.detailsUrlFor(item.identifier)) },
-              onOpenOnWeb = { item -> openExternalUrl(FormatUtils.detailsUrlFor(item.identifier)) }
+              onOpenOnWeb = { item -> openExternalUrl(FormatUtils.detailsUrlFor(item.identifier)) },
+              bottomContentPadding = subScreenBottomPadding
             )
           }
 
@@ -399,7 +432,8 @@ fun LibrixAppRoot(
               viewModel = waybackVm,
               onOpenArchivedUrl = { url, title ->
                 navController.navigate(LibrixRoutes.waybackWeb(url, title))
-              }
+              },
+              bottomContentPadding = bottomContentPadding
             )
           }
 
@@ -420,7 +454,9 @@ fun LibrixAppRoot(
                 } else {
                   navController.navigate(LibrixRoutes.pdfReader(id, title, file, null, thumb))
                 }
-              }
+              },
+              bottomContentPadding = bottomContentPadding,
+              fabBottomPadding = fabBottomPadding
             )
           }
 
@@ -470,7 +506,8 @@ fun LibrixAppRoot(
               },
               onShare = { title, url -> shareItem(title, url) },
               onOpenOnWeb = { url -> openExternalUrl(url) },
-              onOpenDownloads = { navController.navigate(LibrixRoutes.DOWNLOADS) }
+              onOpenDownloads = { navController.navigate(LibrixRoutes.DOWNLOADS) },
+              bottomContentPadding = subScreenBottomPadding
             )
           }
 
@@ -478,7 +515,8 @@ fun LibrixAppRoot(
             DownloadManagerScreen(
               viewModel = libraryVm,
               onBack = { navController.popBackStack() },
-              onOpenDownloadedTask = { task -> openDownloadedTask(task) }
+              onOpenDownloadedTask = { task -> openDownloadedTask(task) },
+              bottomContentPadding = subScreenBottomPadding
             )
           }
 
@@ -507,6 +545,7 @@ fun LibrixAppRoot(
               thumbnailUrl = args.getString("thumb").orEmpty(),
               libraryRepository = container.libraryRepository,
               settingsDataStore = container.settingsDataStore,
+              keepScreenAwake = preferences.keepScreenAwakeInReader,
               onBack = { navController.popBackStack() }
             )
           }
@@ -572,7 +611,12 @@ fun LibrixAppRoot(
               mediaController = container.mediaController,
               libraryRepository = container.libraryRepository,
               downloadManager = container.downloadManager,
+              settingsDataStore = container.settingsDataStore,
+              holdSpeedBoost = preferences.holdSpeedBoost,
               dynamicArtworkColors = preferences.dynamicArtworkColors,
+              audioSkipSeconds = preferences.audioSkipSeconds,
+              swipeArtworkToSkip = preferences.audioSwipeArtworkToSkip,
+              defaultSleepTimerMinutes = preferences.defaultSleepTimerMinutes,
               onBack = { navController.popBackStack() }
             )
           }
@@ -608,9 +652,23 @@ fun LibrixAppRoot(
               defaultSpeed = preferences.defaultPlaybackSpeed,
               holdSpeedBoost = preferences.holdSpeedBoost,
               autoResume = preferences.autoResumeMedia,
+              videoSeekSkipSeconds = preferences.videoSeekSkipSeconds,
+              defaultAspectMode = preferences.videoDefaultAspectMode,
+              autoRotateLandscape = preferences.videoAutoRotateLandscape,
+              swipeBrightnessVolume = preferences.videoSwipeBrightnessVolume,
+              horizontalSwipeSeek = preferences.videoHorizontalSwipeSeek,
+              pinchToZoom = preferences.videoPinchToZoom,
+              swipeDownToClose = preferences.videoSwipeDownToClose,
+              autoEnableSubtitles = preferences.videoAutoEnableSubtitles,
+              rememberLastBrightness = preferences.videoRememberLastBrightness,
+              lastBrightness = preferences.videoLastBrightness,
+              keepScreenAwake = preferences.videoKeepScreenAwake,
               libraryRepository = container.libraryRepository,
               onHoldSpeedBoostChange = { boost ->
                 scope.launch { container.settingsDataStore.setHoldSpeedBoost(boost) }
+              },
+              onBrightnessChanged = { brightness ->
+                scope.launch { container.settingsDataStore.setVideoLastBrightness(brightness) }
               },
               onPauseBackgroundAudio = { container.mediaController.pause() },
               onBack = { navController.popBackStack() }
@@ -646,7 +704,8 @@ fun LibrixAppRoot(
               collectionId = colId,
               viewModel = libraryVm,
               onBack = { navController.popBackStack() },
-              onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) }
+              onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
+              bottomContentPadding = subScreenBottomPadding
             )
           }
 
@@ -702,14 +761,14 @@ fun LibrixAppRoot(
         }
 
         // Floating Mini Audio Player + Floating Pill Bottom Navigation overlay
-        if (showMiniPlayer || (!useNavigationRail && showBottomNav)) {
+        if (overlayVisible) {
           Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(overlayStackGap),
             modifier = Modifier
               .align(Alignment.BottomCenter)
               .fillMaxWidth()
               .navigationBarsPadding()
-              .padding(horizontal = 14.dp, vertical = 10.dp)
+              .padding(start = 14.dp, end = 14.dp, bottom = bottomOverlayMargin)
           ) {
             AnimatedVisibility(
               visible = showMiniPlayer,
@@ -721,11 +780,12 @@ fun LibrixAppRoot(
                 onOpenFullPlayer = { navController.navigate(LibrixRoutes.AUDIO_PLAYER) },
                 onTogglePlayPause = { container.mediaController.togglePlayPause() },
                 onSkipNext = { container.mediaController.skipNext() },
-                onDismiss = { container.mediaController.stopAndClear() }
+                onDismiss = { container.mediaController.stopAndClear() },
+                modifier = Modifier.onSizeChanged { miniPlayerHeightPx = it.height }
               )
             }
             AnimatedVisibility(
-              visible = !useNavigationRail && showBottomNav,
+              visible = showFloatingNav,
               enter = slideInVertically(tween(220)) { it / 2 } + fadeIn(tween(180)),
               exit = slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(150))
             ) {
@@ -735,7 +795,8 @@ fun LibrixAppRoot(
                 showLabels = preferences.showNavLabels,
                 onSelect = { item ->
                   BottomNavTab.entries.firstOrNull { it.route == item.route }?.let { navigateTab(it) }
-                }
+                },
+                modifier = Modifier.onSizeChanged { bottomNavHeightPx = it.height }
               )
             }
           }

@@ -53,6 +53,24 @@ class SearchViewModel(
   private var searchJob: Job? = null
   private var loadMoreJob: Job? = null
 
+  init {
+    viewModelScope.launch {
+      val prefs = settingsDataStore.getCurrent()
+      _uiState.update { state ->
+        if (!state.hasSearched && state.filter.query.isBlank()) {
+          state.copy(
+            filter = state.filter.copy(
+              scope = prefs.searchDefaultScope,
+              publicOnly = prefs.searchDefaultPublicOnly
+            )
+          )
+        } else {
+          state
+        }
+      }
+    }
+  }
+
   fun onQueryChange(newQuery: String) {
     _uiState.update { it.copy(filter = it.filter.copy(query = newQuery)) }
     suggestionJob?.cancel()
@@ -105,7 +123,7 @@ class SearchViewModel(
     }
 
     searchJob = viewModelScope.launch {
-      if (activeFilter.query.isNotBlank()) {
+      if (activeFilter.query.isNotBlank() && settingsDataStore.getCurrent().saveSearchHistory) {
         libraryRepository.recordSearch(activeFilter.query, activeFilter.mediaType.id)
       }
       val res = archiveRepository.search(activeFilter, page = 1, rows = 24)
@@ -171,11 +189,18 @@ class SearchViewModel(
 
   fun clearFilters() {
     loadMoreJob?.cancel()
-    _uiState.update {
-      it.copy(
-        isLoadingMore = false,
-        filter = SearchFilter(query = it.filter.query)
-      )
+    viewModelScope.launch {
+      val prefs = settingsDataStore.getCurrent()
+      _uiState.update {
+        it.copy(
+          isLoadingMore = false,
+          filter = SearchFilter(
+            query = it.filter.query,
+            scope = prefs.searchDefaultScope,
+            publicOnly = prefs.searchDefaultPublicOnly
+          )
+        )
+      }
     }
   }
 }

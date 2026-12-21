@@ -225,7 +225,8 @@ fun ExploreScreen(
           uiState.items.isEmpty() -> EmptyStateView(
             icon = Icons.Default.Explore,
             title = "No items found",
-            subtitle = "Try switching the media type filter or browsing another collection."
+            subtitle = "Try switching the media type filter or browsing another collection.",
+            modifier = Modifier.padding(bottom = bottomContentPadding)
           )
           isGrid -> {
             val gridState = rememberLazyGridState()

@@ -36,6 +36,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.FormatUtils
@@ -78,6 +80,8 @@ fun LibraryScreen(
   onOpenSettings: () -> Unit,
   onOpenDownloadedTask: (DownloadTaskEntity) -> Unit,
   onResumeReading: (identifier: String, title: String, fileName: String, format: String, thumb: String) -> Unit,
+  bottomContentPadding: Dp = 108.dp,
+  fabBottomPadding: Dp = 92.dp,
   modifier: Modifier = Modifier
 ) {
   val collections by viewModel.collections.collectAsStateWithLifecycle()
@@ -131,7 +135,10 @@ fun LibraryScreen(
       if (selectedTab == 0) {
         FloatingActionButton(
           onClick = { showCreateCollection = true },
-          modifier = Modifier.testTag("create_collection_fab")
+          elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+          modifier = Modifier
+            .padding(bottom = fabBottomPadding)
+            .testTag("create_collection_fab")
         ) {
           Icon(Icons.Default.Add, contentDescription = "Create Collection")
         }
@@ -186,11 +193,12 @@ fun LibraryScreen(
               title = "No local collections yet",
               subtitle = "Create personal shelves like My Books, Research, or Music.",
               actionLabel = "Create Collection",
-              onAction = { showCreateCollection = true }
+              onAction = { showCreateCollection = true },
+              modifier = Modifier.padding(bottom = bottomContentPadding)
             )
           } else {
             LazyColumn(
-              contentPadding = PaddingValues(16.dp),
+              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
               verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
               items(collections, key = { it.id }, contentType = { "collection_card" }) { col ->
@@ -249,7 +257,7 @@ fun LibraryScreen(
             }
           }
           LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
           ) {
             item {
@@ -330,11 +338,12 @@ fun LibraryScreen(
             EmptyStateView(
               icon = Icons.Default.Favorite,
               title = "No favorites saved",
-              subtitle = "Tap the heart button on any Internet Archive item to save it locally."
+              subtitle = "Tap the heart button on any Internet Archive item to save it locally.",
+              modifier = Modifier.padding(bottom = bottomContentPadding)
             )
           } else {
             LazyColumn(
-              contentPadding = PaddingValues(16.dp),
+              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
               verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
               items(favorites, key = { it.identifier }, contentType = { "favorite_card" }) { fav ->
@@ -377,11 +386,12 @@ fun LibraryScreen(
             EmptyStateView(
               icon = Icons.Default.Bookmark,
               title = "No bookmarks yet",
-              subtitle = "Bookmark pages or chapters while reading PDF or EPUB books."
+              subtitle = "Bookmark pages or chapters while reading PDF or EPUB books.",
+              modifier = Modifier.padding(bottom = bottomContentPadding)
             )
           } else {
             LazyColumn(
-              contentPadding = PaddingValues(16.dp),
+              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
               verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
               items(bookmarks, key = { it.id }, contentType = { "bookmark_card" }) { bm ->
@@ -416,7 +426,7 @@ fun LibraryScreen(
 
         4 -> {
           LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)
           ) {
             if (readingHistory.isNotEmpty()) {
@@ -557,6 +567,7 @@ fun CollectionDetailScreen(
   viewModel: LibraryViewModel,
   onBack: () -> Unit,
   onOpenItem: (String) -> Unit,
+  bottomContentPadding: Dp = 16.dp,
   modifier: Modifier = Modifier
 ) {
   val collection by viewModel.observeCollection(collectionId).collectAsStateWithLifecycle(initialValue = null)
@@ -588,14 +599,16 @@ fun CollectionDetailScreen(
         icon = Icons.Default.CollectionsBookmark,
         title = "Collection is empty",
         subtitle = "Open any Internet Archive item and tap Add to Collection.",
-        modifier = Modifier.padding(innerPadding)
+        modifier = Modifier
+          .padding(innerPadding)
+          .padding(bottom = bottomContentPadding)
       )
     } else {
       LazyColumn(
         modifier = Modifier
           .fillMaxSize()
           .padding(innerPadding),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         collection?.description?.takeIf { it.isNotBlank() }?.let { desc ->

@@ -148,6 +148,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.core.FormatUtils
 import com.example.database.ListeningProgressEntity
+import com.example.domain.model.VideoAspectMode
 import com.example.network.NetworkModule
 import com.example.repository.LibraryRepository
 import com.example.ui.components.AddTimestampBookmarkDialog
@@ -257,8 +258,20 @@ fun VideoPlayerScreen(
   defaultSpeed: Float,
   holdSpeedBoost: Float = 2.0f,
   autoResume: Boolean,
+  videoSeekSkipSeconds: Int = 10,
+  defaultAspectMode: VideoAspectMode = VideoAspectMode.FIT,
+  autoRotateLandscape: Boolean = false,
+  swipeBrightnessVolume: Boolean = true,
+  horizontalSwipeSeek: Boolean = true,
+  pinchToZoom: Boolean = true,
+  swipeDownToClose: Boolean = true,
+  autoEnableSubtitles: Boolean = true,
+  rememberLastBrightness: Boolean = false,
+  lastBrightness: Float = -1f,
+  keepScreenAwake: Boolean = true,
   libraryRepository: LibraryRepository,
   onHoldSpeedBoostChange: (Float) -> Unit = {},
+  onBrightnessChanged: (Float) -> Unit = {},
   onPauseBackgroundAudio: () -> Unit = {},
   onBack: () -> Unit,
   modifier: Modifier = Modifier
@@ -276,7 +289,7 @@ fun VideoPlayerScreen(
 
   // Player options & UI state
   var fullscreen by remember { mutableStateOf(false) }
-  var isLandscape by remember { mutableStateOf(false) }
+  var isLandscape by remember { mutableStateOf(autoRotateLandscape) }
   var isLocked by remember { mutableStateOf(false) }
   var controlsVisible by remember { mutableStateOf(true) }
   var interactionTick by remember { mutableIntStateOf(0) }
@@ -289,13 +302,21 @@ fun VideoPlayerScreen(
   val currentHoldBoost by rememberUpdatedState(holdSpeedBoost)
   val currentBaseSpeed by rememberUpdatedState(speed)
 
-  var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+  var resizeMode by remember {
+    mutableIntStateOf(
+      when (defaultAspectMode) {
+        VideoAspectMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        VideoAspectMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        VideoAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+      }
+    )
+  }
   var isMuted by remember { mutableStateOf(false) }
   var isLooping by remember { mutableStateOf(false) }
   var audioOnlyMode by remember { mutableStateOf(false) }
 
   // Tracks & dialogs/sheets
-  var subtitlesEnabled by remember { mutableStateOf(subtitleFileNames.isNotEmpty()) }
+  var subtitlesEnabled by remember { mutableStateOf(autoEnableSubtitles && subtitleFileNames.isNotEmpty()) }
   var subtitleTracks by remember { mutableStateOf<List<VideoTrackOption>>(emptyList()) }
   var selectedSubtitleId by remember { mutableStateOf<String?>(null) }
   var audioTracks by remember { mutableStateOf<List<VideoTrackOption>>(emptyList()) }
@@ -340,7 +361,13 @@ fun VideoPlayerScreen(
   var containerSize by remember { mutableStateOf(IntSize.Zero) }
   var dragMode by remember { mutableStateOf(DragGestureMode.NONE) }
   var brightnessLevel by remember {
-    mutableFloatStateOf(readInitialBrightness(context, activity))
+    mutableFloatStateOf(
+      if (rememberLastBrightness && lastBrightness in 0.02f..1.0f) {
+        lastBrightness
+      } else {
+        readInitialBrightness(context, activity)
+      }
+    )
   }
   var volumeFloat by remember {
     mutableFloatStateOf(
@@ -392,6 +419,13 @@ fun VideoPlayerScreen(
   )
   val currentLooping by rememberUpdatedState(isLooping)
   val currentSleepOption by rememberUpdatedState(sleepOption)
+  val currentSeekSkipSeconds by rememberUpdatedState(videoSeekSkipSeconds.coerceIn(5, 60))
+  val currentSwipeBrightnessVolume by rememberUpdatedState(swipeBrightnessVolume)
+  val currentHorizontalSwipeSeek by rememberUpdatedState(horizontalSwipeSeek)
+  val currentPinchToZoom by rememberUpdatedState(pinchToZoom)
+  val currentSwipeDownToClose by rememberUpdatedState(swipeDownToClose)
+  val currentRememberLastBrightness by rememberUpdatedState(rememberLastBrightness)
+  val currentOnBrightnessChanged by rememberUpdatedState(onBrightnessChanged)
 
   val mediaUri = remember(identifier, fileName, localFilePath) {
     val local = localFilePath?.let { File(it) }
@@ -706,6 +740,30 @@ fun VideoPlayerScreen(
     }
   }
 
+  // Apply persisted brightness when enabled
+  LaunchedEffect(activity) {
+    if (rememberLastBrightness && lastBrightness in 0.02f..1.0f) {
+      activity?.window?.let { win ->
+        val attrs = win.attributes
+        attrs.screenBrightness = lastBrightness.coerceIn(0.02f, 1.0f)
+        win.attributes = attrs
+      }
+    }
+  }
+
+  // Keep screen awake while in video player when enabled
+  DisposableEffect(keepScreenAwake, activity) {
+    val window = activity?.window
+    if (keepScreenAwake) {
+      window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    } else {
+      window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    onDispose {
+      window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+  }
+
   // Handle back press gracefully
   BackHandler {
     when {
@@ -800,7 +858,7 @@ fun VideoPlayerScreen(
           do {
             val event = awaitPointerEvent()
             val pressedCount = event.changes.count { it.pressed }
-            if (pressedCount >= 2 && !currentIsLocked) {
+            if (pressedCount >= 2 && !currentIsLocked && currentPinchToZoom) {
               val zoomChange = event.calculateZoom()
               val panChange = event.calculatePan()
               if (zoomChange != 1f || panChange != Offset.Zero) {
@@ -868,21 +926,23 @@ fun VideoPlayerScreen(
             }
             val w = currentContainerSize.width.toFloat().coerceAtLeast(1f)
             val ratio = offset.x / w
+            val skipSec = currentSeekSkipSeconds
+            val skipMs = skipSec * 1000L
             when {
               ratio < 0.35f -> {
                 val basePos = if (doubleTapAccumSec < 0) currentPositionMs else player.currentPosition.coerceAtLeast(0L)
-                val target = (basePos - 10_000L).coerceAtLeast(0L)
+                val target = (basePos - skipMs).coerceAtLeast(0L)
                 commitSeek(target)
-                doubleTapAccumSec = if (doubleTapAccumSec < 0) doubleTapAccumSec - 10 else -10
+                doubleTapAccumSec = if (doubleTapAccumSec < 0) doubleTapAccumSec - skipSec else -skipSec
                 doubleTapTick++
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               }
               ratio > 0.65f -> {
                 val maxDur = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
                 val basePos = if (doubleTapAccumSec > 0) currentPositionMs else player.currentPosition.coerceAtLeast(0L)
-                val target = (basePos + 10_000L).coerceAtMost(maxDur)
+                val target = (basePos + skipMs).coerceAtMost(maxDur)
                 commitSeek(target)
-                doubleTapAccumSec = if (doubleTapAccumSec > 0) doubleTapAccumSec + 10 else 10
+                doubleTapAccumSec = if (doubleTapAccumSec > 0) doubleTapAccumSec + skipSec else skipSec
                 doubleTapTick++
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               }
@@ -927,6 +987,11 @@ fun VideoPlayerScreen(
           },
           onDragEnd = {
             when (lockedAxis) {
+              DragGestureMode.BRIGHTNESS -> {
+                if (currentRememberLastBrightness) {
+                  currentOnBrightnessChanged(brightnessLevel.coerceIn(0.02f, 1.0f))
+                }
+              }
               DragGestureMode.SEEK -> {
                 if (currentDurationMs > 0L) commitSeek(seekTargetMs)
               }
@@ -965,13 +1030,15 @@ fun VideoPlayerScreen(
               }
               val isCenterOrTop = (startX in (w * 0.30f)..(w * 0.70f)) || startY < h * 0.22f
               lockedAxis = when {
-                abs(accumX) > abs(accumY) -> DragGestureMode.SEEK
-                currentIsPortrait && isCenterOrTop && accumY > 0f -> DragGestureMode.SWIPE_EXIT
-                startX < w / 2f -> DragGestureMode.BRIGHTNESS
-                else -> DragGestureMode.VOLUME
+                abs(accumX) > abs(accumY) -> if (currentHorizontalSwipeSeek) DragGestureMode.SEEK else DragGestureMode.NONE
+                currentIsPortrait && isCenterOrTop && accumY > 0f -> if (currentSwipeDownToClose) DragGestureMode.SWIPE_EXIT else DragGestureMode.NONE
+                startX < w / 2f -> if (currentSwipeBrightnessVolume) DragGestureMode.BRIGHTNESS else DragGestureMode.NONE
+                else -> if (currentSwipeBrightnessVolume) DragGestureMode.VOLUME else DragGestureMode.NONE
               }
-              dragMode = lockedAxis
-              haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              if (lockedAxis != DragGestureMode.NONE) {
+                dragMode = lockedAxis
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              }
             }
 
             when (lockedAxis) {
@@ -1508,19 +1575,37 @@ fun VideoPlayerScreen(
           horizontalArrangement = Arrangement.spacedBy(28.dp),
           verticalAlignment = Alignment.CenterVertically
         ) {
+          val skipMs = currentSeekSkipSeconds * 1000L
           Surface(
             onClick = {
-              commitSeek((positionMs - 10_000L).coerceAtLeast(0L))
+              commitSeek((positionMs - skipMs).coerceAtLeast(0L))
               haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               interactionTick++
             },
             color = Color.Black.copy(alpha = 0.44f),
             shape = CircleShape,
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            modifier = Modifier.size(52.dp)
+            modifier = Modifier.size(54.dp)
           ) {
             Box(contentAlignment = Alignment.Center) {
-              Icon(Icons.Default.Replay10, contentDescription = "Rewind 10 seconds", tint = Color.White, modifier = Modifier.size(27.dp))
+              if (currentSeekSkipSeconds == 10) {
+                Icon(Icons.Default.Replay10, contentDescription = "Rewind 10 seconds", tint = Color.White, modifier = Modifier.size(27.dp))
+              } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                  Icon(
+                    Icons.Default.FastForward,
+                    contentDescription = "Rewind $currentSeekSkipSeconds seconds",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp).graphicsLayer { scaleX = -1f }
+                  )
+                  Text(
+                    text = "-${currentSeekSkipSeconds}s",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                }
+              }
             }
           }
 
@@ -1564,17 +1649,34 @@ fun VideoPlayerScreen(
           Surface(
             onClick = {
               val maxDur = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-              commitSeek((positionMs + 10_000L).coerceAtMost(maxDur))
+              commitSeek((positionMs + skipMs).coerceAtMost(maxDur))
               haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               interactionTick++
             },
             color = Color.Black.copy(alpha = 0.44f),
             shape = CircleShape,
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-            modifier = Modifier.size(52.dp)
+            modifier = Modifier.size(54.dp)
           ) {
             Box(contentAlignment = Alignment.Center) {
-              Icon(Icons.Default.Forward10, contentDescription = "Forward 10 seconds", tint = Color.White, modifier = Modifier.size(27.dp))
+              if (currentSeekSkipSeconds == 10) {
+                Icon(Icons.Default.Forward10, contentDescription = "Forward 10 seconds", tint = Color.White, modifier = Modifier.size(27.dp))
+              } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                  Icon(
+                    Icons.Default.FastForward,
+                    contentDescription = "Forward $currentSeekSkipSeconds seconds",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                  )
+                  Text(
+                    text = "+${currentSeekSkipSeconds}s",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold
+                  )
+                }
+              }
             }
           }
         }

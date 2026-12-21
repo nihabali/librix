@@ -12,8 +12,10 @@ import com.example.domain.model.DnsProvider
 import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReaderTheme
 import com.example.domain.model.ReadingFontFamily
+import com.example.domain.model.SearchFieldScope
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.UpdateChannel
+import com.example.domain.model.VideoAspectMode
 import com.example.domain.model.ViewMode
 import com.example.network.DnsConfig
 import com.example.network.NetworkModule
@@ -102,6 +104,24 @@ class SettingsViewModel(
     }
   }
 
+  fun clearViewingHistory() {
+    viewModelScope.launch {
+      libraryRepository.clearViewedHistory()
+      _feedback.value = "Viewing history cleared."
+    }
+  }
+
+  fun resetSettingsToDefaults() {
+    viewModelScope.launch {
+      settingsDataStore.resetSettingsToDefaults()
+      NetworkModule.applyNetworkConfig(DnsConfig())
+      NetworkModule.applyProxy(ProxyConfig())
+      NetworkModule.updateCacheLimitMb(context, AppPreferences().httpCacheLimitMb)
+      _proxyTestState.value = ProxyTestState.Idle
+      _feedback.value = "Settings reset to defaults."
+    }
+  }
+
   fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settingsDataStore.setThemeMode(mode) }
   fun setDynamicColor(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setDynamicColor(enabled) }
   fun setPureBlackDarkMode(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setPureBlackDarkMode(enabled) }
@@ -116,6 +136,11 @@ class SettingsViewModel(
     settingsDataStore.setForceHighRefreshRate(enabled)
   }
   fun setViewMode(mode: ViewMode) = viewModelScope.launch { settingsDataStore.setViewMode(mode) }
+  fun setSearchViewMode(mode: ViewMode) = viewModelScope.launch { settingsDataStore.setSearchViewMode(mode) }
+  fun setSearchDefaultScope(scope: SearchFieldScope) = viewModelScope.launch { settingsDataStore.setSearchDefaultScope(scope) }
+  fun setSearchDefaultPublicOnly(publicOnly: Boolean) = viewModelScope.launch { settingsDataStore.setSearchDefaultPublicOnly(publicOnly) }
+  fun setSaveSearchHistory(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setSaveSearchHistory(enabled) }
+  fun setSaveViewingHistory(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setSaveViewingHistory(enabled) }
   fun setCardCornerRadius(dp: Int) = viewModelScope.launch { settingsDataStore.setCardCornerRadius(dp) }
   fun setCardDensityCompact(compact: Boolean) = viewModelScope.launch { settingsDataStore.setCardDensityCompact(compact) }
   fun setItemSpacing(dp: Int) = viewModelScope.launch { settingsDataStore.setItemSpacing(dp) }
@@ -128,9 +153,24 @@ class SettingsViewModel(
   fun setReaderLineSpacing(spacing: Float) = viewModelScope.launch { settingsDataStore.setReaderLineSpacing(spacing) }
   fun setReaderParagraphSpacing(dp: Int) = viewModelScope.launch { settingsDataStore.setReaderParagraphSpacing(dp) }
   fun setReaderTheme(theme: ReaderTheme) = viewModelScope.launch { settingsDataStore.setReaderTheme(theme) }
+  fun setKeepScreenAwakeInReader(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setKeepScreenAwakeInReader(enabled) }
   fun setDefaultPlaybackSpeed(speed: Float) = viewModelScope.launch { settingsDataStore.setDefaultPlaybackSpeed(speed) }
+  fun setHoldSpeedBoost(speed: Float) = viewModelScope.launch { settingsDataStore.setHoldSpeedBoost(speed) }
   fun setAutoResumeMedia(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setAutoResumeMedia(enabled) }
   fun setDefaultSleepTimer(minutes: Int) = viewModelScope.launch { settingsDataStore.setDefaultSleepTimer(minutes) }
+  fun setAudioSkipSeconds(seconds: Int) = viewModelScope.launch { settingsDataStore.setAudioSkipSeconds(seconds) }
+  fun setAudioSkipSilenceDefault(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setAudioSkipSilenceDefault(enabled) }
+  fun setAudioSwipeArtworkToSkip(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setAudioSwipeArtworkToSkip(enabled) }
+  fun setVideoSeekSkipSeconds(seconds: Int) = viewModelScope.launch { settingsDataStore.setVideoSeekSkipSeconds(seconds) }
+  fun setVideoDefaultAspectMode(mode: VideoAspectMode) = viewModelScope.launch { settingsDataStore.setVideoDefaultAspectMode(mode) }
+  fun setVideoAutoRotateLandscape(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setVideoAutoRotateLandscape(enabled) }
+  fun setVideoSwipeBrightnessVolume(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setVideoSwipeBrightnessVolume(enabled) }
+  fun setVideoHorizontalSwipeSeek(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setVideoHorizontalSwipeSeek(enabled) }
+  fun setVideoPinchToZoom(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setVideoPinchToZoom(enabled) }
+  fun setVideoSwipeDownToClose(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setVideoSwipeDownToClose(enabled) }
+  fun setVideoAutoEnableSubtitles(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setVideoAutoEnableSubtitles(enabled) }
+  fun setVideoRememberLastBrightness(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setVideoRememberLastBrightness(enabled) }
+  fun setVideoKeepScreenAwake(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setVideoKeepScreenAwake(enabled) }
   fun setDownloadTreeUri(uri: String?) = viewModelScope.launch { settingsDataStore.setDownloadTreeUri(uri) }
   fun setSaveToPublicDownloads(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setSaveToPublicDownloads(enabled) }
   fun setMaxConcurrentDownloads(count: Int) = viewModelScope.launch { settingsDataStore.setMaxConcurrentDownloads(count) }

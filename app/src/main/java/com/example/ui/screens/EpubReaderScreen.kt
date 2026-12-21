@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -44,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -105,6 +110,26 @@ fun EpubReaderScreen(
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
+
+  val activity = remember(context) {
+    var ctx: Context = context
+    while (ctx is ContextWrapper) {
+      if (ctx is Activity) break
+      ctx = ctx.baseContext
+    }
+    ctx as? Activity
+  }
+  DisposableEffect(preferences.keepScreenAwakeInReader, activity) {
+    val window = activity?.window
+    if (preferences.keepScreenAwakeInReader) {
+      window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    } else {
+      window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    onDispose {
+      window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+  }
 
   var retryKey by remember { mutableIntStateOf(0) }
   var isLoading by remember { mutableStateOf(true) }

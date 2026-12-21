@@ -170,6 +170,16 @@ enum class DownloadCategory(val id: String, val label: String, val folderName: S
   }
 }
 
+enum class VideoAspectMode(val id: String, val label: String) {
+  FIT("fit", "Fit"),
+  FILL("fill", "Fill"),
+  ZOOM("zoom", "Zoom");
+
+  companion object {
+    fun fromId(id: String): VideoAspectMode = entries.firstOrNull { it.id == id } ?: FIT
+  }
+}
+
 data class AppPreferences(
   val themeMode: ThemeMode = ThemeMode.SYSTEM,
   val dynamicColor: Boolean = false,
@@ -181,6 +191,10 @@ data class AppPreferences(
   val forceHighRefreshRate: Boolean = false,
   val viewMode: ViewMode = ViewMode.GRID,
   val searchViewMode: ViewMode = ViewMode.LIST,
+  val searchDefaultScope: SearchFieldScope = SearchFieldScope.ALL,
+  val searchDefaultPublicOnly: Boolean = true,
+  val saveSearchHistory: Boolean = true,
+  val saveViewingHistory: Boolean = true,
   val cardCornerRadiusDp: Int = 16,
   val cardDensityCompact: Boolean = false,
   val itemSpacingDp: Int = 12,
@@ -192,10 +206,25 @@ data class AppPreferences(
   val readerLineSpacing: Float = 1.55f,
   val readerParagraphSpacingDp: Int = 12,
   val readerTheme: ReaderTheme = ReaderTheme.LIGHT,
+  val keepScreenAwakeInReader: Boolean = true,
   val defaultPlaybackSpeed: Float = 1.0f,
   val holdSpeedBoost: Float = 2.0f,
   val autoResumeMedia: Boolean = true,
   val defaultSleepTimerMinutes: Int = 30,
+  val audioSkipSeconds: Int = 15,
+  val audioSkipSilenceDefault: Boolean = false,
+  val audioSwipeArtworkToSkip: Boolean = true,
+  val videoSeekSkipSeconds: Int = 10,
+  val videoDefaultAspectMode: VideoAspectMode = VideoAspectMode.FIT,
+  val videoAutoRotateLandscape: Boolean = false,
+  val videoSwipeBrightnessVolume: Boolean = true,
+  val videoHorizontalSwipeSeek: Boolean = true,
+  val videoPinchToZoom: Boolean = true,
+  val videoSwipeDownToClose: Boolean = true,
+  val videoAutoEnableSubtitles: Boolean = true,
+  val videoRememberLastBrightness: Boolean = false,
+  val videoLastBrightness: Float = -1f,
+  val videoKeepScreenAwake: Boolean = true,
   val downloadTreeUri: String? = null,
   val saveToPublicDownloads: Boolean = true,
   val maxConcurrentDownloads: Int = 2,
