@@ -1060,7 +1060,7 @@ internal fun AboutLibrixSettingsContent(
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(top = 4.dp)
           ) {
-            listOf("Zero Ads", "Zero Tracking", "Offline-First", "MIT License").forEach { label ->
+            listOf("Zero Ads", "Zero Tracking", "Offline-First", "GPL-3.0").forEach { label ->
               Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -1124,7 +1124,7 @@ internal fun AboutLibrixSettingsContent(
             )
           }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
           AboutTonalTile(
             label = "GitHub",
             icon = Icons.Default.Person,
@@ -1135,14 +1135,6 @@ internal fun AboutLibrixSettingsContent(
             label = "Source Code",
             icon = Icons.Default.Code,
             onClick = { onOpenExternalUrl(ExternalLinksConfig.GITHUB_SOURCE_URL) },
-            modifier = Modifier.weight(1f)
-          )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-          AboutTonalTile(
-            label = "Sponsor",
-            icon = Icons.Default.Favorite,
-            onClick = { onOpenExternalUrl(ExternalLinksConfig.SPONSOR_URL) },
             modifier = Modifier.weight(1f)
           )
           AboutTonalTile(
@@ -1208,7 +1200,7 @@ private fun AboutTonalTile(
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 12.dp, vertical = 14.dp),
+        .padding(horizontal = 8.dp, vertical = 14.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -1220,7 +1212,7 @@ private fun AboutTonalTile(
       )
       Text(
         text = label,
-        style = MaterialTheme.typography.labelLarge,
+        style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.Medium,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis

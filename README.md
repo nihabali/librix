@@ -9,26 +9,12 @@
 *Zero ads • Zero tracking • Material 3 • Offline-first*
 
 <p>
-  <a href="https://github.com/nihabali/Librix/releases/latest">
-    <img src="https://img.shields.io/badge/Release-Latest%20APK-3B82F6?style=for-the-badge&logo=android&logoColor=white" alt="Latest Release" />
-  </a>
   <a href="https://github.com/nihabali/Librix/stargazers">
     <img src="https://img.shields.io/github/stars/nihabali/Librix?style=for-the-badge&color=F59E0B&logo=github" alt="Star on GitHub" />
   </a>
   <img src="https://img.shields.io/badge/Android-7.0%2B-22C55E?style=for-the-badge&logo=android&logoColor=white" alt="Android 7.0+" />
-  <img src="https://img.shields.io/badge/License-MIT-6366F1?style=for-the-badge" alt="License" />
-</p>
-
-<!-- Update the F-Droid & Obtainium URLs below once published -->
-<p>
-  <a href="https://github.com/nihabali/Librix/releases/latest">
-    <img src="https://img.shields.io/badge/Direct%20APK-GitHub%20Releases-18181B?style=for-the-badge&logo=github&logoColor=white" alt="Download from GitHub Releases" />
-  </a>
-  <a href="https://f-droid.org/packages/com.librix.archive/">
-    <img src="https://img.shields.io/badge/Get%20it%20on-F--Droid-1976D2?style=for-the-badge&logo=f-droid&logoColor=white" alt="Get it on F-Droid" />
-  </a>
-  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.librix.archive%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fnihabali%2FLibrix%22%7D">
-    <img src="https://img.shields.io/badge/Get%20it%20on-Obtainium-7C3AED?style=for-the-badge&logo=android&logoColor=white" alt="Get it on Obtainium" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-GPL--3.0-6366F1?style=for-the-badge" alt="License: GPL-3.0" />
   </a>
 </p>
 
@@ -38,68 +24,81 @@
 
 ## Screenshots
 
+Real device screenshots will be placed in [`docs/images/screenshots/`](docs/images/screenshots/).
+
+<!-- Add real screenshots with matching dimensions to docs/images/screenshots/ and uncomment below:
 <table align="center">
   <tr>
-    <td align="center">
-      <img src="docs/images/screenshot_home.jpg" width="250" alt="Librix Home & Floating Bar" /><br />
-      <sub><b>Home, Top Collections & Floating Bar</b></sub>
+    <td align="center" width="33%">
+      <img src="docs/images/screenshots/01_home.png" width="240" alt="Home" /><br />
+      <sub><b>Home</b></sub>
     </td>
-    <td align="center">
-      <img src="docs/images/screenshot_player.jpg" width="250" alt="Librix Audio Player" /><br />
-      <sub><b>Audio Player & Mini Bar</b></sub>
+    <td align="center" width="33%">
+      <img src="docs/images/screenshots/02_search.png" width="240" alt="Search" /><br />
+      <sub><b>Search & Filters</b></sub>
     </td>
-    <td align="center">
-      <img src="docs/images/screenshot_downloads.jpg" width="250" alt="Librix Download Manager" /><br />
-      <sub><b>Categorized Downloads & Diagnostics</b></sub>
+    <td align="center" width="33%">
+      <img src="docs/images/screenshots/03_item_details.png" width="240" alt="Item Details" /><br />
+      <sub><b>Item Details</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/images/screenshots/04_audio_player.png" width="240" alt="Audio Player" /><br />
+      <sub><b>Audio Player</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/screenshots/05_video_player.png" width="240" alt="Video Player" /><br />
+      <sub><b>Video Player</b></sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/screenshots/06_downloads.png" width="240" alt="Downloads" /><br />
+      <sub><b>Download Manager</b></sub>
     </td>
   </tr>
 </table>
+-->
 
 ---
 
-## Highlights & Features
+## Features
 
-- **Fast, Smooth Discovery** — Staggered parallel loading, 5-minute memory cache, 24 MB HTTP cache, RGB_565 thumbnail decoding, and smooth 120Hz support.
-- **Infinite Top Collections** — Scroll endlessly through Internet Archive's Top Collections right on the Home screen, then filter any collection by **Books/Texts, Audio, Video, Software, Images, or Data**.
-- **Floating Material 3 Interface** — Floating pill bottom navigation bar, compact rounded search header, spring micro-animations, AMOLED Pure Black mode, and custom color palettes.
-- **Persistent Audio & Modern Video Player** — Floating mini player stays accessible across browsing screens (swipe down to close), redesigned Audio Player with Queue sheet, and sleek buffered Video Player with gesture controls, playback speed, loop, aspect ratio, lock, subtitles, and external app handoff.
-- **Built-in Readers** — Read **PDF** and **EPUB** books directly inside Librix with automatic progress resume and in-app **Image Preview**.
-- **Multi-Threaded Download Manager** — Parallel Range downloads (1–4 threads), pause/resume/cancel notifications, live diagnostics sheet (speed, ETA, connected threads, range support), auto-retry controls, and categorized export directly to `Downloads/Librix/<Category>` (or your custom folder).
-- **Explore & Wayback Machine** — Browse curated archive categories with Grid/List toggle, run advanced Lucene searches, and explore historical web snapshots.
-- **Proxy & Privacy** — Dynamic **HTTP/HTTPS** and **SOCKS5** proxy support (with optional authentication) applied across API calls, thumbnails, and background downloads. Zero telemetry, zero analytics, zero ads.
-- **Backup & Restore** — Export and restore your local library, favorites, collections, bookmarks, and preferences.
+- **Discovery & Collections** — Home feed with Top Collections, Explore categories with Grid/List toggle, and Wayback Machine snapshot lookup.
+- **Advanced Search** — Filter by field scope (`All`, `Title`, `Creator`, `Subject`, `Identifier`), media type, year range, creator, and public-only items, with independent List/Grid view mode and search history.
+- **Fast Item Details** — Compact horizontal peeking Reviews & Comments row with a filterable/sortable bottom sheet (star breakdown, keyword search for 15+ reviews), plus an inline file search bar and full Browse Files bottom sheet with category counts and sorting built to stay smooth even on 1,000–2,000+ file items.
+- **Audio Player & Mini Bar** — Persistent floating mini player, dynamic artwork colors, custom buffered seekbar with A–B loop and bookmark markers, horizontal swipe on artwork to skip tracks, locked/reorderable Queue sheet, Sleep Timer, Speed & Pitch controls, Skip Silence, and Audio Boost.
+- **Video Player** — ExoPlayer playback routed through OkHttp (honoring auth cookies, Proxy, and Smart DNS), gesture controls (brightness, volume, horizontal seek, pinch-to-zoom, swipe-down to close), double-tap accumulating seek, long-press speed boost, subtitles, audio tracks, PiP, aspect ratio, loop, sleep timer, timestamp bookmarks, audio-only mode, and FileProvider external open.
+- **Built-in PDF & EPUB Readers** — Automatic progress resume, bookmarks, notes and text highlights, freehand drawing annotations, reading themes/typefaces/margins, screen dimming, and keep-screen-awake option.
+- **Internet Archive Account & Upload** — Sign in with Android Keystore-encrypted session cookies to access authenticated content and upload files to Archive.org directly from Library.
+- **Download Manager** — Parallel multi-threaded Range downloads, pause/resume/cancel notifications, live diagnostics sheet, searchable download format picker, and categorized local file management.
+- **Local Library & Backup** — Favorites, custom collections, reading/viewing/search history, and Backup & Restore for library data and preferences.
+- **Network, Privacy & Settings** — Custom Smart DNS and HTTP/HTTPS/SOCKS5 proxy support, privacy toggles for search/viewing history, separate Stable and Beta release update checking, expressive Material 3 theming (AMOLED dark mode, dynamic colors, custom bundled fonts), and safe Reset Settings to Defaults.
 
 ---
 
-## Getting Started
+## Download
 
-### Download & Install
-1. Grab the APK matching your device (`arm64-v8a` for most modern phones, `armeabi-v7a` for older 32-bit devices, or `universal`) from **[GitHub Releases](https://github.com/nihabali/Librix/releases/latest)**.
-2. Or install via **Obtainium** or **F-Droid** once the repository listing is live.
+1. **Source Code** — Clone the repository or download the ZIP from GitHub, then build locally:
+   ```bash
+   git clone https://github.com/nihabali/Librix.git
+   cd Librix
+   ./gradlew assembleDebug
+   ```
+2. **Obtainium** — <!-- TODO: Obtainium link -->
 
-> **Maintainer note:** After your first official release, verify or replace the F-Droid badge URL, Obtainium deep link, and Buy Me a Coffee URL below if your repository name or listing ID changes.
-
-### Build from Source
-```bash
-git clone https://github.com/nihabali/Librix.git
-cd Librix
-./gradlew assembleDebug
-```
+### Build Info
 - **Package ID:** `com.librix.archive`
 - **Minimum SDK:** Android 7.0 (API 24)
 - **Language & UI:** Kotlin, Jetpack Compose, Material Design 3
-- **Media & Storage:** Media3 ExoPlayer, Room, DataStore, WorkManager, Coil, Retrofit, OkHttp
+- **Core Stack:** Media3 ExoPlayer, Room, DataStore, WorkManager, Coil, Retrofit, OkHttp, Moshi
 
 ---
 
-## Support the Developer
+## Support
 
-If you enjoy using **Librix**, consider starring the repository or buying a coffee to support continued open-source development:
+If you find **Librix** useful, you can support ongoing development here:
 
 <p>
-  <a href="https://github.com/nihabali/Librix">
-    <img src="https://img.shields.io/badge/Star%20on-GitHub-18181B?style=for-the-badge&logo=github&logoColor=white" alt="Star on GitHub" />
-  </a>
   <a href="https://buymeacoffee.com/nihabali">
     <img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black" alt="Buy Me a Coffee" />
   </a>
@@ -109,6 +108,7 @@ If you enjoy using **Librix**, consider starring the repository or buying a coff
 
 ## Privacy & License
 
-Librix is an independent, unofficial client for the [Internet Archive](https://archive.org). All content is fetched directly from public Internet Archive APIs under their respective terms of use.
+Librix is an independent, unofficial client for the [Internet Archive](https://archive.org). It contains no ads, analytics, or tracking. All content is fetched directly from Internet Archive endpoints under their respective terms of use.
 
-Released under the **MIT License**.
+Copyright (C) 2026 **Nihab Ali**.
+Released under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE) for the full license text and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for bundled font and library licenses.

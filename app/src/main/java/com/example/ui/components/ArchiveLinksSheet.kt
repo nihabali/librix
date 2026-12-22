@@ -82,8 +82,9 @@ fun ArchiveLinksSheet(
     onDismissRequest = onDismiss,
     modifier = Modifier.testTag("archive_links_sheet")
   ) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
         .padding(bottom = 28.dp)
@@ -174,6 +175,7 @@ fun ArchiveLinksSheet(
           }
         )
       }
+    }
     }
   }
 }

@@ -104,8 +104,9 @@ fun TimestampBookmarksSheet(
     onDismissRequest = onDismiss,
     modifier = Modifier.testTag("timestamp_bookmarks_sheet")
   ) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .padding(bottom = 24.dp)
     ) {
@@ -216,6 +217,7 @@ fun TimestampBookmarksSheet(
           }
         }
       }
+    }
     }
   }
 }

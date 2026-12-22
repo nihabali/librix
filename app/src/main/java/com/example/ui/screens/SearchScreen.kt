@@ -103,6 +103,7 @@ import com.example.core.FormatUtils
 import com.example.ui.components.ArchiveItemCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
+import com.example.ui.components.SheetScrollContainer
 import com.example.ui.components.LoadMoreFooterButton
 import com.example.ui.components.LoadingStateView
 import com.example.ui.viewmodel.SearchViewModel
@@ -591,8 +592,9 @@ fun SearchScreen(
 
     if (showFiltersSheet) {
       ModalBottomSheet(onDismissRequest = { showFiltersSheet = false }) {
+        SheetScrollContainer { sheetScrollModifier ->
         Column(
-          modifier = Modifier
+          modifier = sheetScrollModifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .navigationBarsPadding()
@@ -702,6 +704,7 @@ fun SearchScreen(
             ) { Text("Apply & Search") }
           }
           Spacer(Modifier.height(16.dp))
+        }
         }
       }
     }

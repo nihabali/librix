@@ -70,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.TrackGroup
 import com.example.core.FormatUtils
+import com.example.ui.components.SheetScrollContainer
 import kotlin.math.abs
 
 internal data class VideoTrackOption(
@@ -525,8 +526,9 @@ internal fun VideoSubtitlePickerSheet(
   onDismiss: () -> Unit
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
         .navigationBarsPadding()
@@ -569,6 +571,7 @@ internal fun VideoSubtitlePickerSheet(
       }
       Spacer(Modifier.height(12.dp))
     }
+    }
   }
 }
 
@@ -581,8 +584,9 @@ internal fun VideoAudioTrackSheet(
   onDismiss: () -> Unit
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
         .navigationBarsPadding()
@@ -608,6 +612,7 @@ internal fun VideoAudioTrackSheet(
       }
       Spacer(Modifier.height(12.dp))
     }
+    }
   }
 }
 
@@ -628,8 +633,9 @@ internal fun VideoSleepTimerSheet(
     VideoSleepOption.EndOfVideo to "End of video"
   )
   ModalBottomSheet(onDismissRequest = onDismiss) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
         .navigationBarsPadding()
@@ -663,6 +669,7 @@ internal fun VideoSleepTimerSheet(
       }
       Spacer(Modifier.height(12.dp))
     }
+    }
   }
 }
 
@@ -690,8 +697,9 @@ internal fun VideoMoreOptionsSheet(
   onDismiss: () -> Unit
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
         .navigationBarsPadding()
@@ -763,6 +771,7 @@ internal fun VideoMoreOptionsSheet(
         onClick = { onDismiss(); onShare() }
       )
       Spacer(Modifier.height(12.dp))
+    }
     }
   }
 }

@@ -56,6 +56,7 @@ import com.example.core.FormatUtils
 import com.example.database.DownloadTaskEntity
 import com.example.domain.model.ArchiveFile
 import com.example.download.DownloadLiveStats
+import com.example.ui.components.SheetScrollContainer
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -229,8 +230,9 @@ internal fun ItemFilesSheet(
     sheetState = sheetState,
     modifier = Modifier.testTag("item_files_sheet")
   ) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .fillMaxHeight(0.88f)
     ) {
@@ -438,6 +440,7 @@ internal fun ItemFilesSheet(
           }
         }
       }
+    }
     }
   }
 }

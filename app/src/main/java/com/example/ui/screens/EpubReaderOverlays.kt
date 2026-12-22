@@ -72,6 +72,7 @@ import com.example.domain.model.ReadingFontFamily
 import com.example.reader.EpubBook
 import com.example.reader.HighlightStyle
 import com.example.reader.TextSpanHighlight
+import com.example.ui.components.SheetScrollContainer
 import java.util.UUID
 
 internal enum class EpubExtraPaperTheme(val id: String, val label: String, val bgHex: Long, val textHex: Long) {
@@ -462,7 +463,8 @@ internal fun EpubTocAndSearchSheet(
   }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+    SheetScrollContainer { sheetScrollModifier ->
+    Column(modifier = sheetScrollModifier.fillMaxWidth().padding(bottom = 24.dp)) {
       TabRow(selectedTabIndex = tocTab) {
         Tab(selected = tocTab == 0, onClick = { tocTab = 0 }, text = { Text("Chapters") })
         Tab(selected = tocTab == 1, onClick = { tocTab = 1 }, text = { Text("Search") })
@@ -675,6 +677,7 @@ internal fun EpubTocAndSearchSheet(
         }
       }
     }
+    }
   }
 }
 
@@ -698,8 +701,9 @@ internal fun EpubAppearanceSheet(
   onDismiss: () -> Unit
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
         .padding(horizontal = 20.dp, vertical = 8.dp),
@@ -787,6 +791,7 @@ internal fun EpubAppearanceSheet(
       )
 
       Spacer(Modifier.height(20.dp))
+    }
     }
   }
 }

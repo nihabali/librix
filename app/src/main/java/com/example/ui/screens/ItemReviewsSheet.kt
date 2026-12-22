@@ -71,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.model.ArchiveReview
+import com.example.ui.components.SheetScrollContainer
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -471,8 +472,9 @@ internal fun ItemReviewsSheet(
     sheetState = sheetState,
     modifier = Modifier.testTag("item_reviews_sheet")
   ) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .fillMaxHeight(0.92f)
     ) {
@@ -783,6 +785,7 @@ internal fun ItemReviewsSheet(
           }
         }
       }
+    }
     }
   }
 }

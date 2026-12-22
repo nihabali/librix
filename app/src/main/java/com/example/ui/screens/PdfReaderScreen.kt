@@ -109,6 +109,7 @@ import com.example.ui.components.ANNOTATION_PALETTE_COLORS
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ReaderAnnotationToolbar
 import com.example.ui.components.ReaderDrawingOverlay
+import com.example.ui.components.SheetScrollContainer
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -753,7 +754,8 @@ fun PdfReaderScreen(
 
     if (showAnnotationSheet) {
       ModalBottomSheet(onDismissRequest = { showAnnotationSheet = false }) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        SheetScrollContainer { sheetScrollModifier ->
+        Column(modifier = sheetScrollModifier.fillMaxWidth().padding(bottom = 24.dp)) {
           TabRow(selectedTabIndex = annotationTab) {
             Tab(selected = annotationTab == 0, onClick = { annotationTab = 0 }, text = { Text("Marks (${pdfBookmarks.size})") })
             Tab(selected = annotationTab == 1, onClick = { annotationTab = 1 }, text = { Text("Notes (${pageNotes.size})") })
@@ -885,6 +887,7 @@ fun PdfReaderScreen(
               }
             }
           }
+        }
         }
       }
     }

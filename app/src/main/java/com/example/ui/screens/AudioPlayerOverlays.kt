@@ -92,6 +92,7 @@ import androidx.compose.ui.zIndex
 import com.example.core.FormatUtils
 import com.example.media.AudioTrackItem
 import com.example.media.PlaybackUiState
+import com.example.ui.components.SheetScrollContainer
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.round
@@ -131,8 +132,9 @@ internal fun AudioQueueSheet(
   val rowStepPx = with(LocalDensity.current) { 72.dp.toPx() }
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .navigationBarsPadding()
         .padding(bottom = 18.dp)
@@ -421,6 +423,7 @@ internal fun AudioQueueSheet(
         }
       }
     }
+    }
   }
 }
 
@@ -439,8 +442,9 @@ internal fun AudioSpeedAndBoostSheet(
   val canReset = abs(currentSpeed - 1.0f) > 0.02f || abs(currentPitch - 1.0f) > 0.02f
 
   ModalBottomSheet(onDismissRequest = onDismiss) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
         .navigationBarsPadding()
@@ -568,6 +572,7 @@ internal fun AudioSpeedAndBoostSheet(
 
       Spacer(Modifier.height(10.dp))
     }
+    }
   }
 }
 
@@ -593,8 +598,9 @@ internal fun AudioMoreActionsSheet(
   onDismiss: () -> Unit
 ) {
   ModalBottomSheet(onDismissRequest = onDismiss) {
+    SheetScrollContainer { sheetScrollModifier ->
     Column(
-      modifier = Modifier
+      modifier = sheetScrollModifier
         .fillMaxWidth()
         .verticalScroll(rememberScrollState())
         .navigationBarsPadding()
@@ -814,6 +820,7 @@ internal fun AudioMoreActionsSheet(
       }
 
       Spacer(Modifier.height(10.dp))
+    }
     }
   }
 }
