@@ -71,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -395,13 +396,21 @@ private fun SettingsHubContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
           ) {
-            Image(
-              painter = painterResource(iconVariant.drawableRes),
-              contentDescription = "Librix app icon",
-              modifier = Modifier
-                .size(52.dp)
-                .clip(RoundedCornerShape(14.dp))
-            )
+            val isLightIcon = iconVariant == AppIconVariant.MONOCHROME_WHITE || iconVariant == AppIconVariant.LIGHT
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              border = if (isLightIcon) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+              } else null,
+              modifier = Modifier.size(52.dp)
+            ) {
+              Image(
+                painter = painterResource(iconVariant.drawableRes),
+                contentDescription = "Librix app icon",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+              )
+            }
             Column(modifier = Modifier.weight(1f)) {
               Row(
                 verticalAlignment = Alignment.CenterVertically,

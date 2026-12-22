@@ -78,6 +78,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -270,36 +271,95 @@ internal fun AppearanceSettingsContent(
     }
 
     item {
-      SettingsSectionCard(title = "App Launcher Icon") {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          items(AppIconVariant.entries, key = { it.id }, contentType = { "icon_variant_card" }) { variant ->
-            val isSelected = prefs.appIconVariantId == variant.id
-            Card(
-              onClick = { viewModel.selectAppIcon(variant) },
-              shape = RoundedCornerShape(14.dp),
-              colors = CardDefaults.cardColors(
-                containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
-              ),
-              modifier = Modifier
-                .width(116.dp)
-                .testTag("icon_variant_${variant.id}")
+      SettingsSectionCard(title = "App Launcher Icon (${AppIconVariant.entries.size})") {
+        Text(
+          text = "Tap any icon style to update your home screen icon. Switching may briefly close the app on some launchers.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(4.dp))
+        val iconRows = remember { AppIconVariant.entries.chunked(3) }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+          iconRows.forEach { rowVariants ->
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              Column(
-                modifier = Modifier.padding(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-              ) {
-                Image(
-                  painter = painterResource(variant.drawableRes),
-                  contentDescription = variant.displayName,
-                  modifier = Modifier.size(46.dp)
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                  text = variant.displayName,
-                  style = MaterialTheme.typography.labelMedium,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis
-                )
+              rowVariants.forEach { variant ->
+                val isSelected = prefs.appIconVariantId == variant.id
+                val isLightIcon = variant == AppIconVariant.MONOCHROME_WHITE || variant == AppIconVariant.LIGHT
+                Surface(
+                  onClick = { viewModel.selectAppIcon(variant) },
+                  shape = RoundedCornerShape(16.dp),
+                  color = if (isSelected) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                  } else {
+                    MaterialTheme.colorScheme.surfaceContainer
+                  },
+                  border = if (isSelected) {
+                    BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                  } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+                  },
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("icon_variant_${variant.id}")
+                ) {
+                  Box(modifier = Modifier.fillMaxWidth()) {
+                    if (isSelected) {
+                      Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                          .align(Alignment.TopEnd)
+                          .padding(6.dp)
+                          .size(18.dp)
+                      ) {
+                        Box(contentAlignment = Alignment.Center) {
+                          Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(12.dp)
+                          )
+                        }
+                      }
+                    }
+                    Column(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                      horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                      Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        border = if (isLightIcon) {
+                          BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                        } else null,
+                        modifier = Modifier.size(48.dp)
+                      ) {
+                        Image(
+                          painter = painterResource(variant.drawableRes),
+                          contentDescription = variant.displayName,
+                          contentScale = ContentScale.Crop,
+                          modifier = Modifier.fillMaxSize()
+                        )
+                      }
+                      Spacer(Modifier.height(8.dp))
+                      Text(
+                        text = variant.displayName,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                      )
+                    }
+                  }
+                }
+              }
+              repeat(3 - rowVariants.size) {
+                Spacer(modifier = Modifier.weight(1f))
               }
             }
           }
@@ -1021,15 +1081,20 @@ internal fun AboutLibrixSettingsContent(
           horizontalAlignment = Alignment.CenterHorizontally,
           verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-          Box(
-            modifier = Modifier
-              .shadow(elevation = 12.dp, shape = RoundedCornerShape(22.dp))
-              .clip(RoundedCornerShape(22.dp))
+          val isLightAboutIcon = iconVariant == AppIconVariant.MONOCHROME_WHITE || iconVariant == AppIconVariant.LIGHT
+          Surface(
+            shape = RoundedCornerShape(22.dp),
+            shadowElevation = 8.dp,
+            border = if (isLightAboutIcon) {
+              BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+            } else null,
+            modifier = Modifier.size(76.dp)
           ) {
             Image(
               painter = painterResource(iconVariant.drawableRes),
               contentDescription = "Librix icon",
-              modifier = Modifier.size(76.dp)
+              contentScale = ContentScale.Crop,
+              modifier = Modifier.fillMaxSize()
             )
           }
           Text(

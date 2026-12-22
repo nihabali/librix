@@ -63,6 +63,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -136,13 +137,21 @@ fun HomeScreen(
               .padding(start = 16.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically
           ) {
-            Image(
-              painter = painterResource(iconVariant.drawableRes),
-              contentDescription = "Librix Logo",
-              modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(8.dp))
-            )
+            val isLightIcon = iconVariant == AppIconVariant.MONOCHROME_WHITE || iconVariant == AppIconVariant.LIGHT
+            Surface(
+              shape = RoundedCornerShape(9.dp),
+              border = if (isLightIcon) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+              } else null,
+              modifier = Modifier.size(30.dp)
+            ) {
+              Image(
+                painter = painterResource(iconVariant.drawableRes),
+                contentDescription = "Librix Logo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+              )
+            }
             Spacer(Modifier.width(9.dp))
             Text(
               text = "Librix",

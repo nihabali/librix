@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="docs/images/librix_logo.png" width="108" alt="Librix App Logo" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/librix_logo_light.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/librix_logo.png" />
+  <img src="docs/images/librix_logo.png" width="108" alt="Librix App Logo" />
+</picture>
 
 # Librix
 
@@ -72,7 +76,7 @@ Real device screenshots will be placed in [`docs/images/screenshots/`](docs/imag
 - **Internet Archive Account & Upload** — Sign in with Android Keystore-encrypted session cookies to access authenticated content and upload files to Archive.org directly from Library.
 - **Download Manager** — Parallel multi-threaded Range downloads, pause/resume/cancel notifications, live diagnostics sheet, searchable download format picker, and categorized local file management.
 - **Local Library & Backup** — Favorites, custom collections, reading/viewing/search history, and Backup & Restore for library data and preferences.
-- **Network, Privacy & Settings** — Custom Smart DNS and HTTP/HTTPS/SOCKS5 proxy support, privacy toggles for search/viewing history, separate Stable and Beta release update checking, expressive Material 3 theming (AMOLED dark mode, dynamic colors, custom bundled fonts), and safe Reset Settings to Defaults.
+- **Network, Privacy & Settings** — Custom Smart DNS and HTTP/HTTPS/SOCKS5 proxy support, privacy toggles for search/viewing history, separate Stable and Beta release update checking, expressive Material 3 theming (AMOLED dark mode, dynamic colors, custom bundled fonts, 11 selectable launcher icon styles), and safe Reset Settings to Defaults.
 
 ---
 
