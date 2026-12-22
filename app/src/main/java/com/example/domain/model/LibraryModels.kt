@@ -242,7 +242,7 @@ data class AppPreferences(
   val autoStartPromptShown: Boolean = false,
   val manualSyncEnabled: Boolean = false,
   val lastSyncTimestamp: Long = 0L,
-  val appIconVariantId: String = "indigo",
+  val appIconVariantId: String = "monochrome",
   val dynamicArtworkColors: Boolean = true,
   val imageCacheLimitMb: Int = 150,
   val httpCacheLimitMb: Int = 32,

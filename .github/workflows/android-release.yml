@@ -25,7 +25,7 @@ on:
           - stable
         default: 'beta'
       release_notes:
-        description: 'Custom release notes (optional)'
+        description: 'Custom release notes (optional; use \n for line breaks or leave blank to edit on Releases page)'
         required: false
         type: string
         default: ''
@@ -114,20 +114,35 @@ jobs:
             echo "release_title=${RELEASE_TITLE}"
           } >> "$GITHUB_OUTPUT"
 
-          {
-            echo "### ${RELEASE_TITLE}"
-            if [ -n "$NOTES" ]; then
-              echo ""
-              echo "$NOTES"
-            fi
-            echo ""
-            echo "#### APK Download Guide"
-            echo "- **\`Librix-${TAG_NAME}-arm64-v8a.apk\`** — Best for most modern 64-bit Android phones & tablets (smallest & fastest)."
-            echo "- **\`Librix-${TAG_NAME}-armeabi-v7a.apk\`** — For older 32-bit Android devices."
-            echo "- **\`Librix-${TAG_NAME}-universal.apk\`** — Works on all devices if you are unsure of your CPU architecture."
-            echo ""
-            echo "Verify file integrity using \`SHA256SUMS.txt\`."
-          } > "$RUNNER_TEMP/release_notes.md"
+          RELEASE_TITLE="$RELEASE_TITLE" TAG_NAME="$TAG_NAME" NOTES="$NOTES" python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          release_title = os.environ.get("RELEASE_TITLE", "")
+          tag_name = os.environ.get("TAG_NAME", "")
+          raw_notes = os.environ.get("NOTES", "")
+          notes = raw_notes.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "\t").strip()
+
+          parts = []
+          if not notes.startswith("#"):
+              parts.append(f"### {release_title}")
+          if notes:
+              parts.append(notes)
+
+          parts.append(
+              "\n".join([
+                  "#### APK Download Guide",
+                  f"- **`Librix-{tag_name}-arm64-v8a.apk`** — Best for most modern 64-bit Android phones & tablets (smallest & fastest).",
+                  f"- **`Librix-{tag_name}-armeabi-v7a.apk`** — For older 32-bit Android devices.",
+                  f"- **`Librix-{tag_name}-universal.apk`** — Works on all devices if you are unsure of your CPU architecture.",
+                  "",
+                  "Verify file integrity using `SHA256SUMS.txt`.",
+              ])
+          )
+
+          out_path = Path(os.environ["RUNNER_TEMP"]) / "release_notes.md"
+          out_path.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+          PY
 
       - name: Set up JDK 21
         uses: actions/setup-java@0f481fcb613427c0f801b606911222b5b6f3083a # v5.5.0

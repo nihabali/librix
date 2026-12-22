@@ -173,7 +173,7 @@ class SettingsDataStore(private val context: Context) {
       autoStartPromptShown = p[Keys.AUTO_START_PROMPT_SHOWN] ?: false,
       manualSyncEnabled = p[Keys.MANUAL_SYNC_ENABLED] ?: false,
       lastSyncTimestamp = p[Keys.LAST_SYNC_TIMESTAMP] ?: 0L,
-      appIconVariantId = p[Keys.APP_ICON_VARIANT] ?: "indigo",
+      appIconVariantId = p[Keys.APP_ICON_VARIANT] ?: "monochrome",
       dynamicArtworkColors = p[Keys.DYNAMIC_ARTWORK_COLORS] ?: true,
       imageCacheLimitMb = (p[Keys.IMAGE_CACHE_LIMIT_MB] ?: 150).coerceIn(32, 1024),
       httpCacheLimitMb = (p[Keys.HTTP_CACHE_LIMIT_MB] ?: 32).coerceIn(8, 256),

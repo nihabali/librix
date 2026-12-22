@@ -12,52 +12,73 @@ enum class AppIconVariant(
   val aliasClassName: String,
   val drawableRes: Int
 ) {
+  MONOCHROME(
+    id = "monochrome",
+    displayName = "Archive Black",
+    subtitle = "Classic White on Black",
+    aliasClassName = "com.example.LauncherMonochrome",
+    drawableRes = R.drawable.ic_librix_preview_monochrome
+  ),
+  MONOCHROME_WHITE(
+    id = "monochrome_white",
+    displayName = "Archive White",
+    subtitle = "Classic Black on White",
+    aliasClassName = "com.example.LauncherMonochromeWhite",
+    drawableRes = R.drawable.ic_librix_preview_monochrome_white
+  ),
+  ORIGINAL_GRAY(
+    id = "original_gray",
+    displayName = "Original Gray",
+    subtitle = "Slate Gray & Charcoal",
+    aliasClassName = "com.example.LauncherOriginalGray",
+    drawableRes = R.drawable.ic_librix_preview_original_gray
+  ),
   INDIGO(
     id = "indigo",
-    displayName = "Indigo Original",
-    subtitle = "Classic Indigo & Gold",
+    displayName = "Indigo",
+    subtitle = "Indigo & White",
     aliasClassName = "com.example.LauncherIndigo",
     drawableRes = R.drawable.ic_librix_preview_indigo
   ),
   EMERALD(
     id = "emerald",
     displayName = "Emerald",
-    subtitle = "Deep Teal & Gold",
+    subtitle = "Deep Teal & White",
     aliasClassName = "com.example.LauncherEmerald",
     drawableRes = R.drawable.ic_librix_preview_emerald
   ),
   CRIMSON(
     id = "crimson",
     displayName = "Crimson",
-    subtitle = "Ruby Red & Warm Gold",
+    subtitle = "Ruby Red & White",
     aliasClassName = "com.example.LauncherCrimson",
     drawableRes = R.drawable.ic_librix_preview_crimson
   ),
   PURPLE(
     id = "purple",
     displayName = "Purple",
-    subtitle = "Royal Violet & Gold",
+    subtitle = "Royal Violet & White",
     aliasClassName = "com.example.LauncherPurple",
     drawableRes = R.drawable.ic_librix_preview_purple
   ),
   ORANGE(
     id = "orange",
     displayName = "Orange",
-    subtitle = "Amber & Obsidian",
+    subtitle = "Warm Orange & White",
     aliasClassName = "com.example.LauncherOrange",
     drawableRes = R.drawable.ic_librix_preview_orange
   ),
   SKY_BLUE(
     id = "sky_blue",
     displayName = "Sky Blue",
-    subtitle = "Cerulean & Sun Gold",
+    subtitle = "Cerulean & White",
     aliasClassName = "com.example.LauncherSkyBlue",
     drawableRes = R.drawable.ic_librix_preview_sky_blue
   ),
   MIDNIGHT(
     id = "midnight",
     displayName = "Midnight",
-    subtitle = "Deep Slate & Gold",
+    subtitle = "Deep Slate & Amber",
     aliasClassName = "com.example.LauncherMidnight",
     drawableRes = R.drawable.ic_librix_preview_midnight
   ),
@@ -67,18 +88,11 @@ enum class AppIconVariant(
     subtitle = "Soft Mist & Indigo",
     aliasClassName = "com.example.LauncherLight",
     drawableRes = R.drawable.ic_librix_preview_light
-  ),
-  MONOCHROME(
-    id = "monochrome",
-    displayName = "Monochrome",
-    subtitle = "Pure Black & Silver",
-    aliasClassName = "com.example.LauncherMonochrome",
-    drawableRes = R.drawable.ic_librix_preview_monochrome
   );
 
   companion object {
     fun fromId(id: String): AppIconVariant =
-      entries.firstOrNull { it.id == id } ?: INDIGO
+      entries.firstOrNull { it.id == id } ?: MONOCHROME
   }
 }
 
