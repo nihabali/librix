@@ -88,7 +88,7 @@ Real device screenshots will be placed in [`docs/images/screenshots/`](docs/imag
    cd Librix
    ./gradlew assembleDebug
    ```
-2. **Obtainium** — <!-- TODO: Obtainium link -->
+2. 2. 2. **Obtainium** — [Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/nihabali/Librix)
 
 ### Build Info
 - **Package ID:** `com.librix.archive`
