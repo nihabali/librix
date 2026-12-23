@@ -3,9 +3,8 @@ package com.example.ui.screens
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,17 +27,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.ScreenRotation
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Videocam
@@ -48,11 +55,11 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -72,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.FormatUtils
 import com.example.player.UnifiedTrackOption
+import com.example.ui.components.ExpressiveCookieShape
 import com.example.ui.components.SheetScrollContainer
 import kotlin.math.abs
 
@@ -81,6 +89,27 @@ internal sealed interface VideoSleepOption {
   data object Off : VideoSleepOption
   data class Minutes(val minutes: Int) : VideoSleepOption
   data object EndOfVideo : VideoSleepOption
+}
+
+/**
+ * Shared minimal Material 3 Expressive visual tokens for video overlays.
+ * Uses borderless icons over smooth gradient scrims and soft translucent tonal
+ * fills for active/HUD states — zero heavy pill borders or harsh shadows.
+ */
+internal object VideoControlStyle {
+  val IconPrimary = Color.White
+  val IconSecondary = Color.White.copy(alpha = 0.88f)
+  val TextSecondary = Color.White.copy(alpha = 0.72f)
+  val SubtleFill = Color.White.copy(alpha = 0.14f)
+  val SubtleFillStrong = Color.White.copy(alpha = 0.24f)
+  val HudBg = Color(0xCC121418)
+  val AccentSurface = Color(0xFFF6F7FA)
+  val OnAccentSurface = Color(0xFF14161A)
+  val SheetBg = Color(0xFF14161A)
+  val SheetCardBg = Color(0xFF21242B)
+  val SheetBorder = Color.White.copy(alpha = 0.08f)
+  val SquircleFill = Color.Black.copy(alpha = 0.44f)
+  val ErrorTint = Color(0xFFEF5350)
 }
 
 internal fun formatResolutionBadge(width: Int, height: Int): String? {
@@ -96,71 +125,178 @@ internal fun formatResolutionBadge(width: Int, height: Int): String? {
   }
 }
 
+/**
+ * Minimal borderless circular icon button for the video overlay top bar.
+ * Transparent at rest over the gradient scrim; gently highlighted when active.
+ */
 @Composable
 internal fun FrostedTopIconButton(
   icon: ImageVector,
   contentDescription: String,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
-  tint: Color = Color.White,
+  tint: Color = VideoControlStyle.IconPrimary,
   highlighted: Boolean = false
 ) {
-  Surface(
-    onClick = onClick,
-    color = if (highlighted) Color.White.copy(alpha = 0.18f) else Color.Black.copy(alpha = 0.36f),
-    shape = CircleShape,
-    border = BorderStroke(
-      width = 1.dp,
-      color = if (highlighted) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.12f)
-    ),
-    modifier = modifier.size(48.dp)
+  Box(
+    contentAlignment = Alignment.Center,
+    modifier = modifier
+      .size(48.dp)
+      .clip(CircleShape)
+      .clickable(onClick = onClick)
   ) {
-    Box(
-      contentAlignment = Alignment.Center,
-      modifier = Modifier.fillMaxSize()
+    Surface(
+      color = if (highlighted) VideoControlStyle.SubtleFillStrong else Color.Transparent,
+      shape = CircleShape,
+      modifier = Modifier.size(36.dp)
     ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = contentDescription,
-        tint = tint,
-        modifier = Modifier.size(20.dp)
-      )
+      Box(contentAlignment = Alignment.Center) {
+        Icon(
+          imageVector = icon,
+          contentDescription = contentDescription,
+          tint = tint,
+          modifier = Modifier.size(21.dp)
+        )
+      }
     }
   }
 }
 
+/**
+ * Compact Material 3 quick-action pill for the video bottom control bar.
+ * Keeps a full 48.dp touch target while drawing a sleek 32.dp translucent capsule
+ * when active — never an oversized solid white slab.
+ */
 @Composable
 internal fun PlayerControlChip(
   icon: ImageVector,
   label: String,
   contentDescription: String,
   active: Boolean = false,
-  onClick: () -> Unit
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier
 ) {
-  val tint = if (active) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.94f)
+  val contentTint = if (active) Color.White else VideoControlStyle.IconSecondary
+  Box(
+    contentAlignment = Alignment.Center,
+    modifier = modifier
+      .heightIn(min = 48.dp)
+      .clip(CircleShape)
+      .clickable(onClick = onClick)
+  ) {
+    Surface(
+      color = if (active) VideoControlStyle.SubtleFillStrong else Color.Transparent,
+      shape = CircleShape
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        modifier = Modifier
+          .height(32.dp)
+          .padding(horizontal = 10.dp)
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = contentDescription,
+          tint = contentTint,
+          modifier = Modifier.size(18.dp)
+        )
+        Text(
+          text = label,
+          color = contentTint,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+          maxLines = 1,
+          softWrap = false
+        )
+      }
+    }
+  }
+}
+
+/**
+ * Compact borderless icon-only action button for the video bottom control bar.
+ * Reserves a full 48.dp touch target while keeping active fill refined to a 36.dp soft circle.
+ */
+@Composable
+internal fun CompactVideoIconToggle(
+  icon: ImageVector,
+  contentDescription: String,
+  active: Boolean = false,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  val tint = if (active) Color.White else VideoControlStyle.IconSecondary
+  Box(
+    contentAlignment = Alignment.Center,
+    modifier = modifier
+      .size(48.dp)
+      .clip(CircleShape)
+      .clickable(onClick = onClick)
+  ) {
+    Surface(
+      color = if (active) VideoControlStyle.SubtleFillStrong else Color.Transparent,
+      shape = CircleShape,
+      modifier = Modifier.size(36.dp)
+    ) {
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+      ) {
+        Icon(
+          imageVector = icon,
+          contentDescription = contentDescription,
+          tint = tint,
+          modifier = Modifier.size(20.dp)
+        )
+        if (active) {
+          Spacer(Modifier.height(2.dp))
+          Box(
+            modifier = Modifier
+              .size(4.dp)
+              .clip(CircleShape)
+              .background(Color.White)
+          )
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Restrained, borderless status badge for resolution (e.g., 1080p) and active sleep timers.
+ */
+@Composable
+internal fun VideoBadgePill(
+  text: String,
+  modifier: Modifier = Modifier,
+  textColor: Color = Color.White,
+  containerColor: Color = VideoControlStyle.SubtleFill,
+  leadingIcon: ImageVector? = null
+) {
   Surface(
-    onClick = onClick,
-    color = if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent,
-    shape = RoundedCornerShape(99.dp)
+    color = containerColor,
+    shape = RoundedCornerShape(8.dp),
+    modifier = modifier
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(5.dp),
-      modifier = Modifier
-        .height(48.dp)
-        .padding(horizontal = 10.dp)
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
     ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = contentDescription,
-        tint = tint,
-        modifier = Modifier.size(17.dp)
-      )
+      if (leadingIcon != null) {
+        Icon(
+          imageVector = leadingIcon,
+          contentDescription = null,
+          tint = textColor,
+          modifier = Modifier.size(12.dp)
+        )
+      }
       Text(
-        text = label,
-        color = tint,
+        text = text,
+        color = textColor,
         style = MaterialTheme.typography.labelSmall,
-        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         softWrap = false
       )
@@ -181,27 +317,26 @@ internal fun CompactVerticalHudPill(
     label = "hud_bar_fraction"
   )
   Surface(
-    color = Color.Black.copy(alpha = 0.68f),
-    shape = RoundedCornerShape(99.dp),
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
+    color = VideoControlStyle.HudBg,
+    shape = RoundedCornerShape(24.dp)
   ) {
     Column(
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
       modifier = Modifier
-        .width(42.dp)
-        .padding(vertical = 12.dp, horizontal = 4.dp)
+        .width(46.dp)
+        .padding(vertical = 14.dp, horizontal = 4.dp)
     ) {
       Icon(
         imageVector = icon,
         contentDescription = contentDescription,
         tint = Color.White,
-        modifier = Modifier.size(17.dp)
+        modifier = Modifier.size(19.dp)
       )
       Box(
         modifier = Modifier
-          .width(5.dp)
-          .height(84.dp)
+          .width(6.dp)
+          .height(88.dp)
           .clip(CircleShape)
           .background(Color.White.copy(alpha = 0.22f)),
         contentAlignment = Alignment.BottomCenter
@@ -209,13 +344,9 @@ internal fun CompactVerticalHudPill(
         Box(
           modifier = Modifier
             .fillMaxWidth()
-            .height((84f * clamped).dp)
+            .height((88f * clamped).dp)
             .clip(CircleShape)
-            .background(
-              Brush.verticalGradient(
-                listOf(Color.White, Color.White.copy(alpha = 0.82f))
-              )
-            )
+            .background(VideoControlStyle.AccentSurface)
         )
       }
       Text(
@@ -238,35 +369,35 @@ internal fun FloatingSeekPill(
 ) {
   val sign = if (deltaMs >= 0L) "+" else "-"
   Surface(
-    color = Color.Black.copy(alpha = 0.78f),
+    color = VideoControlStyle.HudBg,
     shape = CircleShape,
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
     modifier = modifier
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(7.dp),
-      modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+      modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
       Icon(
         imageVector = if (deltaMs >= 0L) Icons.Default.FastForward else Icons.Default.FastRewind,
         contentDescription = "Seeking",
         tint = Color.White,
-        modifier = Modifier.size(16.dp)
+        modifier = Modifier.size(17.dp)
       )
       Text(
         text = FormatUtils.formatDurationMs(targetMs),
         color = Color.White,
         style = MaterialTheme.typography.labelLarge,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         maxLines = 1,
         softWrap = false
       )
       if (deltaMs != 0L) {
         Text(
           text = "$sign${FormatUtils.formatDurationMs(abs(deltaMs))}",
-          color = Color.White.copy(alpha = 0.74f),
+          color = VideoControlStyle.TextSecondary,
           style = MaterialTheme.typography.labelSmall,
+          fontWeight = FontWeight.Medium,
           maxLines = 1,
           softWrap = false
         )
@@ -284,8 +415,8 @@ internal fun DoubleTapSeekRipple(
   val isForward = accumulatedSeconds >= 0
   val absSec = abs(accumulatedSeconds)
   val pulse by animateFloatAsState(
-    targetValue = if (tick % 2 == 0) 1f else 1.09f,
-    animationSpec = spring(dampingRatio = 0.5f, stiffness = 600f),
+    targetValue = if (tick % 2 == 0) 1f else 1.08f,
+    animationSpec = spring(dampingRatio = 0.55f, stiffness = 620f),
     label = "double_tap_pulse"
   )
   Box(
@@ -295,9 +426,9 @@ internal fun DoubleTapSeekRipple(
       .background(
         Brush.horizontalGradient(
           colors = if (isForward) {
-            listOf(Color.Transparent, Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.24f))
+            listOf(Color.Transparent, Color.Black.copy(alpha = 0.22f), Color.Black.copy(alpha = 0.44f))
           } else {
-            listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.14f), Color.Transparent)
+            listOf(Color.Black.copy(alpha = 0.44f), Color.Black.copy(alpha = 0.22f), Color.Transparent)
           }
         )
       ),
@@ -311,20 +442,12 @@ internal fun DoubleTapSeekRipple(
         scaleY = pulse
       }
     ) {
-      Surface(
-        color = Color.Black.copy(alpha = 0.50f),
-        shape = CircleShape,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
-      ) {
-        Icon(
-          imageVector = if (isForward) Icons.Default.FastForward else Icons.Default.FastRewind,
-          contentDescription = null,
-          tint = Color.White,
-          modifier = Modifier
-            .padding(12.dp)
-            .size(28.dp)
-        )
-      }
+      Icon(
+        imageVector = if (isForward) Icons.Default.FastForward else Icons.Default.FastRewind,
+        contentDescription = null,
+        tint = Color.White,
+        modifier = Modifier.size(30.dp)
+      )
       Text(
         text = if (isForward) "+${absSec}s" else "-${absSec}s",
         color = Color.White,
@@ -350,8 +473,8 @@ internal fun VideoEndedOverlay(
       .background(
         Brush.verticalGradient(
           listOf(
-            Color.Black.copy(alpha = 0.72f),
-            Color.Black.copy(alpha = 0.86f)
+            Color.Black.copy(alpha = 0.74f),
+            Color.Black.copy(alpha = 0.88f)
           )
         )
       ),
@@ -371,27 +494,28 @@ internal fun VideoEndedOverlay(
           )
           CircularProgressIndicator(
             progress = { progress },
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = Color.White.copy(alpha = 0.18f),
-            strokeWidth = 4.dp,
-            modifier = Modifier.size(76.dp)
+            color = VideoControlStyle.AccentSurface,
+            trackColor = Color.White.copy(alpha = 0.16f),
+            strokeWidth = 3.5.dp,
+            modifier = Modifier.size(94.dp)
           )
         }
+        val cookieShape = ExpressiveCookieShape(lobes = 9, depthFraction = 0.08f)
         Surface(
           onClick = onReplay,
-          color = Color.White.copy(alpha = 0.16f),
-          shape = CircleShape,
-          border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+          color = VideoControlStyle.AccentSurface,
+          shape = cookieShape,
           modifier = Modifier
-            .size(64.dp)
+            .size(76.dp)
+            .clip(cookieShape)
             .testTag("video_replay_btn")
         ) {
           Box(contentAlignment = Alignment.Center) {
             Icon(
               imageVector = Icons.Default.Replay,
               contentDescription = "Replay video",
-              tint = Color.White,
-              modifier = Modifier.size(30.dp)
+              tint = VideoControlStyle.OnAccentSurface,
+              modifier = Modifier.size(34.dp)
             )
           }
         }
@@ -399,13 +523,13 @@ internal fun VideoEndedOverlay(
       Text(
         text = "Playback Finished",
         color = Color.White,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold
       )
       Text(
         text = title,
-        color = Color.White.copy(alpha = 0.72f),
-        style = MaterialTheme.typography.bodySmall,
+        color = VideoControlStyle.TextSecondary,
+        style = MaterialTheme.typography.bodyMedium,
         maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         textAlign = TextAlign.Center
@@ -413,30 +537,36 @@ internal fun VideoEndedOverlay(
       if (countdownSeconds != null) {
         Text(
           text = "Replaying in ${countdownSeconds}s…",
-          color = MaterialTheme.colorScheme.primary,
+          color = Color.White,
           style = MaterialTheme.typography.labelLarge,
           fontWeight = FontWeight.Medium
         )
       }
-      Spacer(Modifier.height(4.dp))
+      Spacer(Modifier.height(6.dp))
       Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
       ) {
         if (countdownSeconds != null) {
-          OutlinedButton(
+          Button(
             onClick = onCancelCountdown,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+            shape = RoundedCornerShape(24.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = VideoControlStyle.SubtleFill,
+              contentColor = Color.White
+            ),
             modifier = Modifier.heightIn(min = 48.dp)
           ) {
             Text("Cancel")
           }
         } else {
-          OutlinedButton(
+          Button(
             onClick = onClose,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+            shape = RoundedCornerShape(24.dp),
+            colors = ButtonDefaults.buttonColors(
+              containerColor = VideoControlStyle.SubtleFill,
+              contentColor = Color.White
+            ),
             modifier = Modifier.heightIn(min = 48.dp)
           ) {
             Text("Close")
@@ -444,11 +574,16 @@ internal fun VideoEndedOverlay(
         }
         Button(
           onClick = onReplay,
+          shape = RoundedCornerShape(24.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = VideoControlStyle.AccentSurface,
+            contentColor = VideoControlStyle.OnAccentSurface
+          ),
           modifier = Modifier.heightIn(min = 48.dp)
         ) {
           Icon(Icons.Default.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
-          Text("Replay")
+          Text("Replay", fontWeight = FontWeight.Bold)
         }
       }
     }
@@ -472,7 +607,7 @@ internal fun VideoPlaybackErrorOverlay(
         Brush.verticalGradient(
           listOf(
             Color.Black.copy(alpha = 0.84f),
-            Color.Black.copy(alpha = 0.94f)
+            Color.Black.copy(alpha = 0.95f)
           )
         )
       ),
@@ -481,59 +616,54 @@ internal fun VideoPlaybackErrorOverlay(
     Column(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(12.dp),
-      modifier = Modifier
-        .padding(horizontal = 28.dp)
+      modifier = Modifier.padding(horizontal = 28.dp)
     ) {
       Surface(
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.24f),
-        shape = CircleShape,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+        color = VideoControlStyle.ErrorTint.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(24.dp)
       ) {
         Icon(
           imageVector = Icons.Default.ErrorOutline,
           contentDescription = "Playback error",
-          tint = MaterialTheme.colorScheme.error,
+          tint = VideoControlStyle.ErrorTint,
           modifier = Modifier
-            .padding(14.dp)
+            .padding(16.dp)
             .size(34.dp)
         )
       }
       Text(
         text = "Unable to Play Video",
         color = Color.White,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
         textAlign = TextAlign.Center
       )
       Text(
         text = errorMessage,
-        color = Color.White.copy(alpha = 0.80f),
+        color = Color.White.copy(alpha = 0.82f),
         style = MaterialTheme.typography.bodyMedium,
         textAlign = TextAlign.Center,
         maxLines = 4,
         overflow = TextOverflow.Ellipsis
       )
-      Surface(
-        color = Color.White.copy(alpha = 0.10f),
-        shape = RoundedCornerShape(99.dp)
-      ) {
-        Text(
-          text = engineSummary,
-          color = Color.White.copy(alpha = 0.72f),
-          style = MaterialTheme.typography.labelSmall,
-          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
-      }
+      VideoBadgePill(
+        text = engineSummary,
+        textColor = VideoControlStyle.TextSecondary,
+        containerColor = VideoControlStyle.SubtleFill
+      )
       Spacer(Modifier.height(4.dp))
       FlowRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth()
       ) {
-        OutlinedButton(
+        Button(
           onClick = onOpenExternal,
-          border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
-          colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+          shape = RoundedCornerShape(24.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = VideoControlStyle.SubtleFill,
+            contentColor = Color.White
+          ),
           modifier = Modifier
             .heightIn(min = 48.dp)
             .testTag("video_error_open_external_btn")
@@ -548,6 +678,11 @@ internal fun VideoPlaybackErrorOverlay(
         }
         Button(
           onClick = onRetry,
+          shape = RoundedCornerShape(24.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = VideoControlStyle.AccentSurface,
+            contentColor = VideoControlStyle.OnAccentSurface
+          ),
           modifier = Modifier
             .heightIn(min = 48.dp)
             .testTag("video_retry_btn")
@@ -558,12 +693,12 @@ internal fun VideoPlaybackErrorOverlay(
             modifier = Modifier.size(18.dp)
           )
           Spacer(Modifier.width(6.dp))
-          Text("Retry", maxLines = 1)
+          Text("Retry", maxLines = 1, fontWeight = FontWeight.Bold)
         }
       }
       Text(
         text = "External apps cannot receive Librix login cookies, proxy, or SmartDNS settings.",
-        color = Color.White.copy(alpha = 0.50f),
+        color = Color.White.copy(alpha = 0.54f),
         style = MaterialTheme.typography.labelSmall,
         textAlign = TextAlign.Center
       )
@@ -571,12 +706,13 @@ internal fun VideoPlaybackErrorOverlay(
         onClick = onClose,
         modifier = Modifier.heightIn(min = 48.dp)
       ) {
-        Text("Close", color = Color.White.copy(alpha = 0.72f))
+        Text("Close", color = VideoControlStyle.TextSecondary)
       }
     }
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VideoSpeedDialog(
   currentSpeed: Float,
@@ -589,41 +725,80 @@ internal fun VideoSpeedDialog(
   val boostOptions = listOf(1.5f, 2.0f, 2.5f, 3.0f)
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Playback Speed") },
+    containerColor = VideoControlStyle.SheetBg,
+    titleContentColor = Color.White,
+    textContentColor = Color.White.copy(alpha = 0.86f),
+    shape = RoundedCornerShape(28.dp),
+    title = {
+      Text(
+        text = "Playback Speed",
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold
+      )
+    },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-          modifier = Modifier.horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
+      Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
           speeds.forEach { spd ->
+            val selected = abs(currentSpeed - spd) < 0.04f
             FilterChip(
-              selected = abs(currentSpeed - spd) < 0.04f,
+              selected = selected,
               onClick = { onSelectSpeed(spd) },
-              label = { Text(formatSpeedLabel(spd)) }
+              shape = RoundedCornerShape(14.dp),
+              label = {
+                Text(
+                  text = formatSpeedLabel(spd),
+                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                )
+              },
+              colors = FilterChipDefaults.filterChipColors(
+                containerColor = VideoControlStyle.SheetCardBg,
+                labelColor = Color.White.copy(alpha = 0.88f),
+                selectedContainerColor = VideoControlStyle.AccentSurface,
+                selectedLabelColor = VideoControlStyle.OnAccentSurface
+              ),
+              border = null
             )
           }
         }
-        HorizontalDivider()
+        HorizontalDivider(color = VideoControlStyle.SheetBorder)
         Text(
           text = "Long-Press Boost Speed",
           style = MaterialTheme.typography.labelLarge,
-          fontWeight = FontWeight.SemiBold
+          fontWeight = FontWeight.SemiBold,
+          color = Color.White
         )
         Text(
-          text = "Hold anywhere on the video to play faster. Release to return to normal speed.",
+          text = "Hold anywhere on the video to speed up playback. Release to return.",
           style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant
+          color = VideoControlStyle.TextSecondary
         )
-        Row(
-          modifier = Modifier.horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(6.dp)
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
           boostOptions.forEach { boost ->
+            val selected = abs(holdSpeedBoost - boost) < 0.04f
             FilterChip(
-              selected = abs(holdSpeedBoost - boost) < 0.04f,
+              selected = selected,
               onClick = { onSelectHoldBoost(boost) },
-              label = { Text(formatSpeedLabel(boost)) },
+              shape = RoundedCornerShape(14.dp),
+              label = {
+                Text(
+                  text = formatSpeedLabel(boost),
+                  fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                )
+              },
+              colors = FilterChipDefaults.filterChipColors(
+                containerColor = VideoControlStyle.SheetCardBg,
+                labelColor = Color.White.copy(alpha = 0.88f),
+                selectedContainerColor = VideoControlStyle.AccentSurface,
+                selectedLabelColor = VideoControlStyle.OnAccentSurface
+              ),
+              border = null,
               modifier = Modifier.testTag("video_hold_boost_$boost")
             )
           }
@@ -631,10 +806,17 @@ internal fun VideoSpeedDialog(
       }
     },
     confirmButton = {
-      TextButton(
+      Button(
         onClick = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        colors = ButtonDefaults.buttonColors(
+          containerColor = VideoControlStyle.AccentSurface,
+          contentColor = VideoControlStyle.OnAccentSurface
+        ),
         modifier = Modifier.heightIn(min = 48.dp)
-      ) { Text("Done") }
+      ) {
+        Text("Done", fontWeight = FontWeight.Bold)
+      }
     }
   )
 }
@@ -649,52 +831,58 @@ internal fun VideoSubtitlePickerSheet(
   onSelectTrack: (VideoTrackOption) -> Unit,
   onDismiss: () -> Unit
 ) {
-  ModalBottomSheet(onDismissRequest = onDismiss) {
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    containerColor = VideoControlStyle.SheetBg,
+    contentColor = Color.White,
+    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+  ) {
     SheetScrollContainer { sheetScrollModifier ->
-    Column(
-      modifier = sheetScrollModifier
-        .fillMaxWidth()
-        .verticalScroll(rememberScrollState())
-        .navigationBarsPadding()
-        .padding(horizontal = 20.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-      Text(
-        text = "Subtitles",
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(bottom = 8.dp)
-      )
-      SelectableSheetRow(
-        title = "Off",
-        subtitle = "Hide captions",
-        selected = !subtitlesEnabled,
-        onClick = {
-          onDisableSubtitles()
-          onDismiss()
-        }
-      )
-      tracks.forEach { track ->
+      Column(
+        modifier = sheetScrollModifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        Text(
+          text = "Subtitles",
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+          color = Color.White,
+          modifier = Modifier.padding(bottom = 6.dp)
+        )
         SelectableSheetRow(
-          title = track.label,
-          subtitle = track.subtitle,
-          selected = subtitlesEnabled && selectedTrackId == track.id,
+          title = "Off",
+          subtitle = "Hide captions",
+          selected = !subtitlesEnabled,
           onClick = {
-            onSelectTrack(track)
+            onDisableSubtitles()
             onDismiss()
           }
         )
+        tracks.forEach { track ->
+          SelectableSheetRow(
+            title = track.label,
+            subtitle = track.subtitle,
+            selected = subtitlesEnabled && selectedTrackId == track.id,
+            onClick = {
+              onSelectTrack(track)
+              onDismiss()
+            }
+          )
+        }
+        if (tracks.isEmpty()) {
+          Text(
+            text = "No subtitle tracks detected for this video.",
+            style = MaterialTheme.typography.bodySmall,
+            color = VideoControlStyle.TextSecondary,
+            modifier = Modifier.padding(vertical = 12.dp)
+          )
+        }
+        Spacer(Modifier.height(12.dp))
       }
-      if (tracks.isEmpty()) {
-        Text(
-          text = "No subtitle tracks detected for this video.",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.padding(vertical = 12.dp)
-        )
-      }
-      Spacer(Modifier.height(12.dp))
-    }
     }
   }
 }
@@ -707,35 +895,50 @@ internal fun VideoAudioTrackSheet(
   onSelectTrack: (VideoTrackOption) -> Unit,
   onDismiss: () -> Unit
 ) {
-  ModalBottomSheet(onDismissRequest = onDismiss) {
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    containerColor = VideoControlStyle.SheetBg,
+    contentColor = Color.White,
+    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+  ) {
     SheetScrollContainer { sheetScrollModifier ->
-    Column(
-      modifier = sheetScrollModifier
-        .fillMaxWidth()
-        .verticalScroll(rememberScrollState())
-        .navigationBarsPadding()
-        .padding(horizontal = 20.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-      Text(
-        text = "Audio Track",
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(bottom = 8.dp)
-      )
-      tracks.forEach { track ->
-        SelectableSheetRow(
-          title = track.label,
-          subtitle = track.subtitle,
-          selected = selectedTrackId == track.id,
-          onClick = {
-            onSelectTrack(track)
-            onDismiss()
-          }
+      Column(
+        modifier = sheetScrollModifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
+        Text(
+          text = "Audio Track",
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+          color = Color.White,
+          modifier = Modifier.padding(bottom = 6.dp)
         )
+        if (tracks.isEmpty()) {
+          Text(
+            text = "Only the default audio stream is available for this video.",
+            style = MaterialTheme.typography.bodySmall,
+            color = VideoControlStyle.TextSecondary,
+            modifier = Modifier.padding(vertical = 12.dp)
+          )
+        } else {
+          tracks.forEach { track ->
+            SelectableSheetRow(
+              title = track.label,
+              subtitle = track.subtitle,
+              selected = selectedTrackId == track.id,
+              onClick = {
+                onSelectTrack(track)
+                onDismiss()
+              }
+            )
+          }
+        }
+        Spacer(Modifier.height(12.dp))
       }
-      Spacer(Modifier.height(12.dp))
-    }
     }
   }
 }
@@ -756,43 +959,49 @@ internal fun VideoSleepTimerSheet(
     VideoSleepOption.Minutes(60) to "60 minutes",
     VideoSleepOption.EndOfVideo to "End of video"
   )
-  ModalBottomSheet(onDismissRequest = onDismiss) {
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    containerColor = VideoControlStyle.SheetBg,
+    contentColor = Color.White,
+    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+  ) {
     SheetScrollContainer { sheetScrollModifier ->
-    Column(
-      modifier = sheetScrollModifier
-        .fillMaxWidth()
-        .verticalScroll(rememberScrollState())
-        .navigationBarsPadding()
-        .padding(horizontal = 20.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-      Text(
-        text = "Sleep Timer",
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.SemiBold
-      )
-      if (remainingSeconds != null && remainingSeconds > 0) {
+      Column(
+        modifier = sheetScrollModifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+      ) {
         Text(
-          text = "Stops in ${FormatUtils.formatDurationMs(remainingSeconds * 1000L)}",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.padding(bottom = 4.dp)
+          text = "Sleep Timer",
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+          color = Color.White
         )
-      } else {
-        Spacer(Modifier.height(4.dp))
+        if (remainingSeconds != null && remainingSeconds > 0) {
+          Text(
+            text = "Stops in ${FormatUtils.formatDurationMs(remainingSeconds * 1000L)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.85f),
+            modifier = Modifier.padding(bottom = 4.dp)
+          )
+        } else {
+          Spacer(Modifier.height(4.dp))
+        }
+        options.forEach { (option, label) ->
+          SelectableSheetRow(
+            title = label,
+            selected = activeOption == option,
+            onClick = {
+              onSelect(option)
+              onDismiss()
+            }
+          )
+        }
+        Spacer(Modifier.height(12.dp))
       }
-      options.forEach { (option, label) ->
-        SelectableSheetRow(
-          title = label,
-          selected = activeOption == option,
-          onClick = {
-            onSelect(option)
-            onDismiss()
-          }
-        )
-      }
-      Spacer(Modifier.height(12.dp))
-    }
     }
   }
 }
@@ -809,93 +1018,140 @@ internal fun VideoMoreOptionsSheet(
   sleepSummary: String,
   audioOnlyMode: Boolean,
   canPip: Boolean,
+  isMuted: Boolean = false,
+  isFullscreen: Boolean = false,
+  isLandscape: Boolean = false,
+  bookmarksCount: Int = 0,
+  @Suppress("UNUSED_PARAMETER") engineDisplayName: String = "",
   onOpenSpeed: () -> Unit,
   onCycleAspect: () -> Unit,
   onOpenSubtitles: () -> Unit,
   onOpenAudioTracks: () -> Unit,
   onOpenSleepTimer: () -> Unit,
   onToggleAudioOnly: () -> Unit,
+  onToggleMute: () -> Unit = {},
+  onToggleFullscreen: () -> Unit = {},
+  onToggleRotate: () -> Unit = {},
+  onLockControls: () -> Unit = {},
+  onOpenBookmarks: () -> Unit = {},
   onEnterPip: () -> Unit,
   onOpenExternal: () -> Unit,
   onShare: () -> Unit,
   onDismiss: () -> Unit
 ) {
-  ModalBottomSheet(onDismissRequest = onDismiss) {
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    containerColor = VideoControlStyle.SheetBg,
+    contentColor = Color.White,
+    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+  ) {
     SheetScrollContainer { sheetScrollModifier ->
-    Column(
-      modifier = sheetScrollModifier
-        .fillMaxWidth()
-        .verticalScroll(rememberScrollState())
-        .navigationBarsPadding()
-        .padding(horizontal = 20.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-      Text(
-        text = "Playback Options",
-        style = MaterialTheme.typography.titleLarge,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.padding(bottom = 6.dp)
-      )
-      SheetActionRow(
-        icon = Icons.Default.Speed,
-        title = "Playback Speed & Boost",
-        trailing = speedLabel,
-        onClick = { onDismiss(); onOpenSpeed() }
-      )
-      SheetActionRow(
-        icon = Icons.Default.AspectRatio,
-        title = "Aspect Ratio",
-        trailing = aspectLabel,
-        onClick = { onCycleAspect() }
-      )
-      if (hasSubtitles) {
-        SheetActionRow(
-          icon = Icons.Default.ClosedCaption,
-          title = "Subtitles",
-          trailing = subtitlesSummary,
-          onClick = { onDismiss(); onOpenSubtitles() }
+      Column(
+        modifier = sheetScrollModifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .navigationBarsPadding()
+          .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+      ) {
+        Text(
+          text = "Playback Options",
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+          color = Color.White,
+          modifier = Modifier.padding(bottom = 8.dp)
         )
-      }
-      if (hasMultipleAudioTracks) {
         SheetActionRow(
-          icon = Icons.Default.Audiotrack,
-          title = "Audio Track",
-          trailing = audioTrackSummary,
-          onClick = { onDismiss(); onOpenAudioTracks() }
+          icon = Icons.Default.Speed,
+          title = "Playback Speed & Boost",
+          trailing = speedLabel,
+          onClick = { onDismiss(); onOpenSpeed() }
         )
-      }
-      SheetActionRow(
-        icon = Icons.Default.Bedtime,
-        title = "Sleep Timer",
-        trailing = sleepSummary,
-        onClick = { onDismiss(); onOpenSleepTimer() }
-      )
-      SheetActionRow(
-        icon = if (audioOnlyMode) Icons.Default.Videocam else Icons.Default.Headphones,
-        title = if (audioOnlyMode) "Switch to Video" else "Audio-Only Mode",
-        trailing = if (audioOnlyMode) "On" else "Off",
-        onClick = { onToggleAudioOnly(); onDismiss() }
-      )
-      HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-      if (canPip) {
         SheetActionRow(
-          icon = Icons.Default.PictureInPictureAlt,
-          title = "Picture-in-Picture",
-          onClick = { onDismiss(); onEnterPip() }
+          icon = Icons.Default.AspectRatio,
+          title = "Aspect Ratio",
+          trailing = aspectLabel,
+          onClick = { onCycleAspect() }
         )
+        if (hasSubtitles) {
+          SheetActionRow(
+            icon = Icons.Default.ClosedCaption,
+            title = "Subtitles",
+            trailing = subtitlesSummary,
+            onClick = { onDismiss(); onOpenSubtitles() }
+          )
+        }
+        if (hasMultipleAudioTracks) {
+          SheetActionRow(
+            icon = Icons.Default.Audiotrack,
+            title = "Audio Track",
+            trailing = audioTrackSummary,
+            onClick = { onDismiss(); onOpenAudioTracks() }
+          )
+        }
+        SheetActionRow(
+          icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+          title = if (isMuted) "Unmute Audio" else "Mute Audio",
+          trailing = if (isMuted) "Muted" else "On",
+          onClick = { onToggleMute(); onDismiss() }
+        )
+        SheetActionRow(
+          icon = Icons.Default.Bedtime,
+          title = "Sleep Timer",
+          trailing = sleepSummary,
+          onClick = { onDismiss(); onOpenSleepTimer() }
+        )
+        SheetActionRow(
+          icon = if (bookmarksCount > 0) Icons.Default.Bookmark else Icons.Default.BookmarkAdd,
+          title = "Timestamp Bookmarks",
+          trailing = if (bookmarksCount > 0) "$bookmarksCount" else "Add",
+          onClick = { onDismiss(); onOpenBookmarks() }
+        )
+        SheetActionRow(
+          icon = if (audioOnlyMode) Icons.Default.Videocam else Icons.Default.Headphones,
+          title = if (audioOnlyMode) "Switch to Video" else "Audio-Only Mode",
+          trailing = if (audioOnlyMode) "On" else "Off",
+          onClick = { onToggleAudioOnly(); onDismiss() }
+        )
+        HorizontalDivider(
+          color = VideoControlStyle.SheetBorder,
+          modifier = Modifier.padding(vertical = 8.dp)
+        )
+        SheetActionRow(
+          icon = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+          title = if (isFullscreen) "Exit Fullscreen" else "Fullscreen",
+          onClick = { onToggleFullscreen(); onDismiss() }
+        )
+        SheetActionRow(
+          icon = Icons.Default.ScreenRotation,
+          title = if (isLandscape) "Portrait / Auto Rotate" else "Landscape Mode",
+          trailing = if (isLandscape) "Landscape" else "Auto",
+          onClick = { onToggleRotate(); onDismiss() }
+        )
+        SheetActionRow(
+          icon = Icons.Default.LockOpen,
+          title = "Lock Touch Controls",
+          onClick = { onLockControls(); onDismiss() }
+        )
+        if (canPip) {
+          SheetActionRow(
+            icon = Icons.Default.PictureInPictureAlt,
+            title = "Picture-in-Picture",
+            onClick = { onDismiss(); onEnterPip() }
+          )
+        }
+        SheetActionRow(
+          icon = Icons.AutoMirrored.Filled.OpenInNew,
+          title = "Open in another app",
+          onClick = { onDismiss(); onOpenExternal() }
+        )
+        SheetActionRow(
+          icon = Icons.Default.Share,
+          title = "Share video",
+          onClick = { onDismiss(); onShare() }
+        )
+        Spacer(Modifier.height(12.dp))
       }
-      SheetActionRow(
-        icon = Icons.AutoMirrored.Filled.OpenInNew,
-        title = "Open in another app",
-        onClick = { onDismiss(); onOpenExternal() }
-      )
-      SheetActionRow(
-        icon = Icons.Default.Share,
-        title = "Share video",
-        onClick = { onDismiss(); onShare() }
-      )
-      Spacer(Modifier.height(12.dp))
-    }
     }
   }
 }
@@ -909,20 +1165,21 @@ private fun SelectableSheetRow(
 ) {
   Surface(
     onClick = onClick,
-    color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent,
-    shape = RoundedCornerShape(14.dp)
+    color = if (selected) VideoControlStyle.SheetCardBg else Color.Transparent,
+    shape = RoundedCornerShape(16.dp)
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .height(if (subtitle != null) 58.dp else 48.dp)
-        .padding(horizontal = 14.dp),
+        .heightIn(min = if (subtitle != null) 58.dp else 50.dp)
+        .padding(horizontal = 14.dp, vertical = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
       Column(modifier = Modifier.weight(1f)) {
         Text(
           text = title,
+          color = Color.White,
           style = MaterialTheme.typography.bodyLarge,
           fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
           maxLines = 1,
@@ -932,19 +1189,27 @@ private fun SelectableSheetRow(
           Text(
             text = subtitle,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = VideoControlStyle.TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
         }
       }
       if (selected) {
-        Icon(
-          imageVector = Icons.Default.Check,
-          contentDescription = "Selected",
-          tint = MaterialTheme.colorScheme.primary,
-          modifier = Modifier.size(20.dp)
-        )
+        Surface(
+          color = VideoControlStyle.AccentSurface,
+          shape = CircleShape,
+          modifier = Modifier.size(24.dp)
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = Icons.Default.Check,
+              contentDescription = "Selected",
+              tint = VideoControlStyle.OnAccentSurface,
+              modifier = Modifier.size(16.dp)
+            )
+          }
+        }
       }
     }
   }
@@ -960,24 +1225,25 @@ private fun SheetActionRow(
   Surface(
     onClick = onClick,
     color = Color.Transparent,
-    shape = RoundedCornerShape(14.dp)
+    shape = RoundedCornerShape(16.dp)
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .height(50.dp)
-        .padding(horizontal = 12.dp),
+        .heightIn(min = 52.dp)
+        .padding(horizontal = 12.dp, vertical = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
       Icon(
         imageVector = icon,
         contentDescription = null,
-        tint = MaterialTheme.colorScheme.primary,
+        tint = Color.White.copy(alpha = 0.90f),
         modifier = Modifier.size(22.dp)
       )
       Text(
         text = title,
+        color = Color.White,
         style = MaterialTheme.typography.bodyLarge,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -986,8 +1252,9 @@ private fun SheetActionRow(
       if (!trailing.isNullOrBlank()) {
         Text(
           text = trailing,
-          style = MaterialTheme.typography.labelLarge,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          style = MaterialTheme.typography.labelMedium,
+          color = VideoControlStyle.TextSecondary,
+          fontWeight = FontWeight.Medium,
           maxLines = 1
         )
       }

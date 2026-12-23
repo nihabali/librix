@@ -94,7 +94,18 @@ Real device screenshots will be placed in [`docs/images/screenshots/`](docs/imag
 - **Package ID:** `com.librix.archive`
 - **Minimum SDK:** Android 7.0 (API 24)
 - **Language & UI:** Kotlin, Jetpack Compose, Material Design 3
-- **Core Stack:** Media3 ExoPlayer, Room, DataStore, WorkManager, Coil, Retrofit, OkHttp, Moshi
+- **Core Stack:** Media3 ExoPlayer, libVLC (fallback decoder), Room, DataStore, WorkManager, Coil, Retrofit, OkHttp, Moshi
+
+---
+
+## Acknowledgements
+
+Librix relies on the following unmodified open-source media libraries via Gradle/Maven (no source code is copied from them, and `libmpv` is not used):
+
+- **[AndroidX Media3 (ExoPlayer)](https://github.com/androidx/media)** — Apache License 2.0
+- **[libVLC for Android (VideoLAN)](https://www.videolan.org/vlc/libvlc.html)** — GNU LGPL v2.1 or later (used as an optional fallback playback engine for legacy video formats)
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the complete list of library and bundled font licenses.
 
 ---
 

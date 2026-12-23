@@ -61,7 +61,10 @@ class VlcVideoEngine(
 
   private val mediaPlayer: MediaPlayer = MediaPlayer(libVlc)
   private var videoLayout: VLCVideoLayout? = null
-  private var attached = false
+  private var layoutChangeListener: View.OnLayoutChangeListener? = null
+  private var attachStateListener: View.OnAttachStateChangeListener? = null
+  @Volatile private var attached = false
+  @Volatile private var mediaPrepared = false
 
   @Volatile private var _isPlaying = false
   @Volatile private var _isBuffering = true
@@ -247,7 +250,6 @@ class VlcVideoEngine(
 
   init {
     mediaPlayer.setEventListener(voutListener)
-    mediaPlayer.videoScale = _aspectMode.toVlcScaleType()
     mediaPlayer.rate = _playbackSpeed
     mediaPlayer.volume = if (_isMuted) 0 else 100
   }
@@ -279,7 +281,42 @@ class VlcVideoEngine(
     }
   }
 
+  private fun attachAndStartIfReady(layout: VLCVideoLayout) {
+    if (released.get() || videoLayout !== layout) return
+    if (!layout.isAttachedToWindow || layout.width <= 0 || layout.height <= 0) return
+
+    if (!attached) {
+      runCatching {
+        mediaPlayer.attachViews(layout, null, true, false)
+        attached = true
+        val targetScale = _aspectMode.toVlcScaleType()
+        if (mediaPlayer.videoScale != targetScale) {
+          mediaPlayer.videoScale = targetScale
+        }
+      }
+    }
+
+    if (attached && !mediaPrepared) {
+      val media = buildMedia()
+      if (media == null) {
+        listener.onError("Unable to initialize VLC stream relay.")
+        return
+      }
+      mediaPrepared = true
+      mediaPlayer.media = media
+      media.release()
+      mediaPlayer.play()
+    } else if (attached && !hasEverStarted && !pendingAutoPauseAfterLoad) {
+      runCatching {
+        if (!mediaPlayer.isPlaying) {
+          mediaPlayer.play()
+        }
+      }
+    }
+  }
+
   override fun createVideoView(context: Context): View {
+    detachVideoView()
     val layout = VLCVideoLayout(context).apply {
       layoutParams = ViewGroup.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -288,27 +325,44 @@ class VlcVideoEngine(
       setBackgroundColor(android.graphics.Color.BLACK)
     }
     videoLayout = layout
-    if (!released.get()) {
-      runCatching {
-        mediaPlayer.attachViews(layout, null, true, false)
-        attached = true
-        mediaPlayer.videoScale = _aspectMode.toVlcScaleType()
+
+    val onLayoutChange = View.OnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
+      val w = right - left
+      val h = bottom - top
+      if (w > 0 && h > 0 && !released.get() && videoLayout === v) {
+        v.post { attachAndStartIfReady(layout) }
       }
-      if (!hasEverStarted) {
-        val media = buildMedia()
-        if (media == null) {
-          listener.onError("Unable to initialize VLC stream relay.")
-        } else {
-          mediaPlayer.media = media
-          media.release()
-          mediaPlayer.play()
+    }
+    val onAttachChange = object : View.OnAttachStateChangeListener {
+      override fun onViewAttachedToWindow(v: View) {
+        if (v.width > 0 && v.height > 0 && !released.get() && videoLayout === v) {
+          v.post { attachAndStartIfReady(layout) }
         }
       }
+
+      override fun onViewDetachedFromWindow(v: View) = Unit
+    }
+    layoutChangeListener = onLayoutChange
+    attachStateListener = onAttachChange
+    layout.addOnLayoutChangeListener(onLayoutChange)
+    layout.addOnAttachStateChangeListener(onAttachChange)
+
+    if (!released.get() && layout.isAttachedToWindow && layout.width > 0 && layout.height > 0) {
+      attachAndStartIfReady(layout)
     }
     return layout
   }
 
   override fun detachVideoView() {
+    val layout = videoLayout
+    layoutChangeListener?.let { listener ->
+      runCatching { layout?.removeOnLayoutChangeListener(listener) }
+    }
+    attachStateListener?.let { listener ->
+      runCatching { layout?.removeOnAttachStateChangeListener(listener) }
+    }
+    layoutChangeListener = null
+    attachStateListener = null
     if (attached) {
       attached = false
       runCatching { mediaPlayer.detachViews() }
@@ -319,6 +373,10 @@ class VlcVideoEngine(
   override fun play() {
     if (released.get()) return
     pendingAutoPauseAfterLoad = false
+    if (!attached || !mediaPrepared) {
+      videoLayout?.let { postMain { attachAndStartIfReady(it) } }
+      return
+    }
     runCatching {
       if (!mediaPlayer.isPlaying) {
         if (mediaPlayer.playerState == IMedia.State.Ended) {
@@ -371,8 +429,14 @@ class VlcVideoEngine(
 
   override fun setAspectMode(mode: VideoAspectMode) {
     _aspectMode = mode
-    if (!released.get()) {
-      runCatching { mediaPlayer.videoScale = mode.toVlcScaleType() }
+    val layout = videoLayout
+    if (!released.get() && attached && layout != null && layout.width > 0 && layout.height > 0) {
+      val targetScale = mode.toVlcScaleType()
+      runCatching {
+        if (mediaPlayer.videoScale != targetScale) {
+          mediaPlayer.videoScale = targetScale
+        }
+      }
     }
   }
 

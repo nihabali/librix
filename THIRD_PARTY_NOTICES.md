@@ -34,6 +34,7 @@ Versions correspond to `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | **AndroidX DataStore Preferences** | `1.1.7` | Google / AndroidX | Apache-2.0 |
 | **AndroidX Lifecycle** (`runtime-ktx`, `runtime-compose`, `viewmodel-compose`) | `2.8.7` | Google / AndroidX | Apache-2.0 |
 | **AndroidX Media3** (`exoplayer`, `ui`, `session`, `common`, `datasource-okhttp`) | `1.5.1` | Google / AndroidX | Apache-2.0 |
+| **libVLC for Android** (`org.videolan.android:libvlc-all`) | `3.7.8` | VideoLAN | LGPL-2.1-or-later |
 | **AndroidX Navigation Compose** | `2.8.9` | Google / AndroidX | Apache-2.0 |
 | **AndroidX Room** (`runtime`, `ktx`, `compiler`) | `2.7.0` | Google / AndroidX | Apache-2.0 |
 | **AndroidX WorkManager** (`work-runtime-ktx`) | `2.10.0` | Google / AndroidX | Apache-2.0 |
@@ -57,6 +58,7 @@ Versions correspond to `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 ## License Summaries
 
 - **Apache License, Version 2.0**: <https://www.apache.org/licenses/LICENSE-2.0>
+- **GNU Lesser General Public License, Version 2.1 or later (libVLC)**: <https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html> — linked as an unmodified Maven dependency; no VLC source code is copied into Librix.
 - **SIL Open Font License, Version 1.1**: <https://openfontlicense.org/>
 - **Eclipse Public License, Version 1.0**: <https://www.eclipse.org/legal/epl-v10.html>
 - **MIT License**: <https://opensource.org/licenses/MIT>

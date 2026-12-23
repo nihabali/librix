@@ -5,6 +5,7 @@ import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -16,8 +17,11 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -41,9 +45,25 @@ class ExoVideoEngine(
 
   private val okHttpFactory = OkHttpDataSource.Factory(NetworkModule.downloadOkHttpClient)
   private val dataSourceFactory = DefaultDataSource.Factory(appContext, okHttpFactory)
+  private val extractorsFactory = DefaultExtractorsFactory()
+    .setConstantBitrateSeekingEnabled(true)
+    .setTsExtractorFlags(
+      DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+        DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+    )
+  private val renderersFactory = DefaultRenderersFactory(appContext)
+    .setEnableDecoderFallback(true)
 
-  private val player: ExoPlayer = ExoPlayer.Builder(appContext)
-    .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+  private val player: ExoPlayer = ExoPlayer.Builder(appContext, renderersFactory)
+    .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
+    .setAudioAttributes(
+      AudioAttributes.Builder()
+        .setUsage(C.USAGE_MEDIA)
+        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+        .build(),
+      true
+    )
+    .setHandleAudioBecomingNoisy(true)
     .build()
 
   private var _hasRenderableVideoTrack = false
