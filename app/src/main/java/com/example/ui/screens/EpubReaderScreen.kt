@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -680,18 +681,22 @@ fun EpubReaderScreen(
           totalBytes = loadingTotalBytes,
           modifier = Modifier.fillMaxSize()
         )
-        errorState != null -> EpubErrorStateView(
-          state = errorState!!,
-          onRetry = { retryKey++ },
-          modifier = Modifier.fillMaxSize()
-        )
+        errorState != null -> {
+          val currentError = errorState ?: return@Box
+          EpubErrorStateView(
+            state = currentError,
+            onRetry = { retryKey++ },
+            modifier = Modifier.fillMaxSize()
+          )
+        }
         loadedBook != null && archiveServer != null && currentChapter != null -> {
+          val currentServer = archiveServer ?: return@Box
           val chapterUrl = remember(currentChapter.normalizedPath) {
             EpubArchiveServer.urlForChapterPath(currentChapter.normalizedPath)
           }
           Box(modifier = Modifier.fillMaxSize()) {
             EpubWebView(
-              archiveServer = archiveServer!!,
+              archiveServer = currentServer,
               chapterUrl = chapterUrl,
               chapterReloadKey = chapterReloadKey,
               renderStyle = renderStyle,
@@ -1110,6 +1115,7 @@ private fun EpubErrorStateView(
   }
 }
 
+@SuppressLint("ResourceType") // res/font/*.ttf are raw TTF binaries streamed to https://epub.local/__fonts__/
 private fun openBundledFontStream(context: Context, fontName: String) = when (fontName) {
   "instrument_serif.ttf" -> context.resources.openRawResource(R.font.instrument_serif)
   "plus_jakarta_sans.ttf" -> context.resources.openRawResource(R.font.plus_jakarta_sans)

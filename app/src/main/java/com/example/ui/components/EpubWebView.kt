@@ -103,58 +103,19 @@ fun EpubWebView(
   var loadedKey by remember { mutableStateOf("") }
   var isPageBooted by remember { mutableStateOf(false) }
 
-  val bridge = remember {
-    object {
-      @JavascriptInterface
-      fun onPageReady(scrollY: Int, scrollHeight: Int, viewHeight: Int) {
-        mainHandler.post {
-          isPageBooted = true
-          latestOnScroll(scrollY.coerceAtLeast(0), scrollHeight.coerceAtLeast(0), viewHeight.coerceAtLeast(1))
-        }
-      }
-
-      @JavascriptInterface
-      fun onScrollChanged(scrollY: Int, scrollHeight: Int, viewHeight: Int) {
-        mainHandler.post {
-          latestOnScroll(scrollY.coerceAtLeast(0), scrollHeight.coerceAtLeast(0), viewHeight.coerceAtLeast(1))
-        }
-      }
-
-      @JavascriptInterface
-      fun onMetricsChanged(scrollY: Int, scrollHeight: Int, viewHeight: Int) {
-        mainHandler.post {
-          latestOnScroll(scrollY.coerceAtLeast(0), scrollHeight.coerceAtLeast(0), viewHeight.coerceAtLeast(1))
-        }
-      }
-
-      @JavascriptInterface
-      fun onImageTap(url: String?) {
-        if (!EpubArchiveServer.isSafeImageUrl(url)) return
-        val safeUrl = url!!.trim()
-        mainHandler.post { latestOnImageTap(safeUrl) }
-      }
-
-      @JavascriptInterface
-      fun onInternalLink(fullUrl: String?, fragment: String?) {
-        val raw = fullUrl?.trim().orEmpty()
-        if (!raw.startsWith("${EpubArchiveServer.EPUB_VIRTUAL_ORIGIN}/", ignoreCase = true)) return
-        val cleanFrag = fragment?.trim().orEmpty().take(200)
-        mainHandler.post { latestOnInternalLink(raw, cleanFrag) }
-      }
-
-      @JavascriptInterface
-      fun onSelectionChanged(text: String?) {
-        val safe = text?.trim().orEmpty().take(1000)
-        mainHandler.post { latestOnSelection(safe) }
-      }
-
-      @JavascriptInterface
-      fun onHighlightTap(highlightId: String?) {
-        val id = highlightId?.trim().orEmpty()
-        if (id.isEmpty() || id.length > 128) return
-        mainHandler.post { latestOnHighlightTap(id) }
-      }
-    }
+  val bridge: EpubJsBridge = remember {
+    EpubJsBridge(
+      mainHandler = mainHandler,
+      onReady = { sy, sh, vh ->
+        isPageBooted = true
+        latestOnScroll(sy, sh, vh)
+      },
+      onScroll = { sy, sh, vh -> latestOnScroll(sy, sh, vh) },
+      onImage = { safeUrl -> latestOnImageTap(safeUrl) },
+      onLink = { raw, cleanFrag -> latestOnInternalLink(raw, cleanFrag) },
+      onSelection = { safe -> latestOnSelection(safe) },
+      onHighlight = { id -> latestOnHighlightTap(id) }
+    )
   }
 
   DisposableEffect(Unit) {
@@ -206,7 +167,7 @@ fun EpubWebView(
           mediaPlaybackRequiresUserGesture = true
         }
 
-        addJavascriptInterface(bridge, "LibrixBridge")
+        attachEpubBridge(bridge)
 
         webViewClient = object : WebViewClient() {
           override fun shouldInterceptRequest(
@@ -436,8 +397,9 @@ fun ZoomableImageOverlay(
         )
       }
       bitmapState != null -> {
+        val bmp = bitmapState ?: return@Box
         Image(
-          bitmap = bitmapState!!.asImageBitmap(),
+          bitmap = bmp.asImageBitmap(),
           contentDescription = "Zoomable book image",
           contentScale = ContentScale.Fit,
           modifier = Modifier
@@ -507,4 +469,67 @@ private fun decodeDownsampledBitmap(bytes: ByteArray, maxDimPx: Int): Bitmap? {
     }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
   }.getOrNull()
+}
+
+private fun WebView.attachEpubBridge(bridge: EpubJsBridge) {
+  addJavascriptInterface(bridge, "LibrixBridge")
+}
+
+private class EpubJsBridge(
+  private val mainHandler: Handler,
+  private val onReady: (scrollY: Int, scrollHeight: Int, viewHeight: Int) -> Unit,
+  private val onScroll: (scrollY: Int, scrollHeight: Int, viewHeight: Int) -> Unit,
+  private val onImage: (url: String) -> Unit,
+  private val onLink: (fullUrl: String, fragment: String) -> Unit,
+  private val onSelection: (text: String) -> Unit,
+  private val onHighlight: (highlightId: String) -> Unit
+) {
+  @JavascriptInterface
+  fun onPageReady(scrollY: Int, scrollHeight: Int, viewHeight: Int) {
+    mainHandler.post {
+      onReady(scrollY.coerceAtLeast(0), scrollHeight.coerceAtLeast(0), viewHeight.coerceAtLeast(1))
+    }
+  }
+
+  @JavascriptInterface
+  fun onScrollChanged(scrollY: Int, scrollHeight: Int, viewHeight: Int) {
+    mainHandler.post {
+      onScroll(scrollY.coerceAtLeast(0), scrollHeight.coerceAtLeast(0), viewHeight.coerceAtLeast(1))
+    }
+  }
+
+  @JavascriptInterface
+  fun onMetricsChanged(scrollY: Int, scrollHeight: Int, viewHeight: Int) {
+    mainHandler.post {
+      onScroll(scrollY.coerceAtLeast(0), scrollHeight.coerceAtLeast(0), viewHeight.coerceAtLeast(1))
+    }
+  }
+
+  @JavascriptInterface
+  fun onImageTap(url: String?) {
+    if (!EpubArchiveServer.isSafeImageUrl(url)) return
+    val safeUrl = url?.trim() ?: return
+    mainHandler.post { onImage(safeUrl) }
+  }
+
+  @JavascriptInterface
+  fun onInternalLink(fullUrl: String?, fragment: String?) {
+    val raw = fullUrl?.trim().orEmpty()
+    if (!raw.startsWith("${EpubArchiveServer.EPUB_VIRTUAL_ORIGIN}/", ignoreCase = true)) return
+    val cleanFrag = fragment?.trim().orEmpty().take(200)
+    mainHandler.post { onLink(raw, cleanFrag) }
+  }
+
+  @JavascriptInterface
+  fun onSelectionChanged(text: String?) {
+    val safe = text?.trim().orEmpty().take(1000)
+    mainHandler.post { onSelection(safe) }
+  }
+
+  @JavascriptInterface
+  fun onHighlightTap(highlightId: String?) {
+    val id = highlightId?.trim().orEmpty()
+    if (id.isEmpty() || id.length > 128) return
+    mainHandler.post { onHighlight(id) }
+  }
 }

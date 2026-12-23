@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -777,7 +778,7 @@ internal fun EpubAppearanceSheet(
         valueRange = 13f..32f
       )
 
-      Text("Line Spacing: ${String.format("%.2f", preferences.readerLineSpacing)}x", style = MaterialTheme.typography.labelLarge)
+      Text("Line Spacing: ${String.format(Locale.US, "%.2f", preferences.readerLineSpacing)}x", style = MaterialTheme.typography.labelLarge)
       Slider(
         value = preferences.readerLineSpacing,
         onValueChange = onLineSpacingChange,

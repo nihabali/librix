@@ -15,7 +15,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -61,7 +60,6 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -210,8 +208,9 @@ fun AudioPlayerScreen(
       null
     }
   }
+  val currentArtworkAccent = artworkAccent
   val targetAccent =
-    if (dynamicArtworkColors && artworkAccent != null) artworkAccent!! else fallbackPrimary
+    if (dynamicArtworkColors && currentArtworkAccent != null) currentArtworkAccent else fallbackPrimary
   val accentColor by animateColorAsState(
     targetValue = targetAccent,
     animationSpec = tween(durationMillis = 480),
@@ -697,7 +696,7 @@ fun AudioPlayerScreen(
                     }
                   }
                   state.sleepTimerRemainingSec != null -> {
-                    val sec = state.sleepTimerRemainingSec!!
+                    val sec = state.sleepTimerRemainingSec ?: 0
                     Surface(
                       color = MaterialTheme.colorScheme.secondaryContainer,
                       shape = CircleShape,
@@ -712,7 +711,9 @@ fun AudioPlayerScreen(
                     }
                   }
                 }
-                if (state.abPointAMs != null) {
+                val pointA = state.abPointAMs
+                if (pointA != null) {
+                  val pointB = state.abPointBMs
                   Surface(
                     color = MaterialTheme.colorScheme.tertiaryContainer,
                     shape = CircleShape,
@@ -723,10 +724,10 @@ fun AudioPlayerScreen(
                       verticalAlignment = Alignment.CenterVertically,
                       horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                      val label = if (state.abPointBMs != null) {
-                        "Loop ${FormatUtils.formatDurationMs(state.abPointAMs!!)}–${FormatUtils.formatDurationMs(state.abPointBMs!!)}"
+                      val label = if (pointB != null) {
+                        "Loop ${FormatUtils.formatDurationMs(pointA)}–${FormatUtils.formatDurationMs(pointB)}"
                       } else {
-                        "A: ${FormatUtils.formatDurationMs(state.abPointAMs!!)}"
+                        "A: ${FormatUtils.formatDurationMs(pointA)}"
                       }
                       Text(
                         text = label,

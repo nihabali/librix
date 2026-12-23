@@ -30,7 +30,6 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,7 +44,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -372,7 +370,7 @@ fun VideoPlayerScreen(
   }
 
   val resolvedSource = remember(identifier, fileName, localFilePath, isLocalMedia) {
-    if (isLocalMedia) localFilePath!!
+    if (isLocalMedia && localFilePath != null) localFilePath
     else FormatUtils.downloadUrlFor(identifier, fileName)
   }
 
@@ -495,11 +493,37 @@ fun VideoPlayerScreen(
   fun enterPip() {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity != null) {
       runCatching {
+        val builder = PictureInPictureParams.Builder()
+          .setAspectRatio(Rational(16, 9))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          builder.setAutoEnterEnabled(true)
+        }
+        controlsVisible = false
+        activity.enterPictureInPictureMode(builder.build())
+      }
+    }
+  }
+
+  // Keep Android 12+ auto-PiP synced with active playback and reset when leaving screen
+  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && activity != null) {
+    LaunchedEffect(isPlaying, activity) {
+      runCatching {
         val params = PictureInPictureParams.Builder()
           .setAspectRatio(Rational(16, 9))
+          .setAutoEnterEnabled(isPlaying)
           .build()
-        controlsVisible = false
-        activity.enterPictureInPictureMode(params)
+        activity.setPictureInPictureParams(params)
+      }
+    }
+    DisposableEffect(activity) {
+      onDispose {
+        runCatching {
+          val params = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setAutoEnterEnabled(false)
+            .build()
+          activity.setPictureInPictureParams(params)
+        }
       }
     }
   }
@@ -1564,7 +1588,8 @@ fun VideoPlayerScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
               )
-              if (creator.isNotBlank() || (sleepRemainingSeconds != null && sleepRemainingSeconds!! > 0)) {
+              val activeSleepSec = sleepRemainingSeconds?.takeIf { it > 0 }
+              if (creator.isNotBlank() || activeSleepSec != null) {
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1579,9 +1604,9 @@ fun VideoPlayerScreen(
                       modifier = Modifier.weight(1f, fill = false)
                     )
                   }
-                  if (sleepRemainingSeconds != null && sleepRemainingSeconds!! > 0) {
+                  if (activeSleepSec != null) {
                     VideoBadgePill(
-                      text = FormatUtils.formatDurationMs(sleepRemainingSeconds!! * 1000L),
+                      text = FormatUtils.formatDurationMs(activeSleepSec * 1000L),
                       leadingIcon = Icons.Default.Bedtime
                     )
                   }

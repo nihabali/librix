@@ -198,7 +198,9 @@ fun WaybackScreen(
                     Spacer(Modifier.height(10.dp))
                     Button(
                       onClick = {
-                        onOpenArchivedUrl(avail.archivedUrl!!, avail.originalUrl)
+                        avail.archivedUrl?.let { url ->
+                          onOpenArchivedUrl(url, avail.originalUrl)
+                        }
                       }
                     ) {
                       Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))

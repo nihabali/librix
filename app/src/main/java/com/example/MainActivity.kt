@@ -188,7 +188,6 @@ class MainActivity : ComponentActivity() {
   }
 
   private fun applyRefreshRatePreference(forceHigh: Boolean) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
     runCatching {
       val attrs = window.attributes
       if (!forceHigh) {

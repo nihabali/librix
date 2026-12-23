@@ -331,23 +331,24 @@ fun DownloadTaskCard(
 ) {
   val state = DownloadState.fromId(task.state)
   val category = DownloadCategory.classify(task.fileName, task.format)
-  val effectiveTotal = if (state == DownloadState.DOWNLOADING && (liveStats?.totalBytes ?: 0L) > 0L) {
-    liveStats!!.totalBytes
+  val stats = liveStats
+  val effectiveTotal = if (state == DownloadState.DOWNLOADING && (stats?.totalBytes ?: 0L) > 0L) {
+    stats?.totalBytes ?: task.totalBytes
   } else {
     task.totalBytes
   }
-  val effectiveDownloaded = if (state == DownloadState.DOWNLOADING && liveStats != null && liveStats.downloadedBytes >= 0L) {
-    liveStats.downloadedBytes
+  val effectiveDownloaded = if (state == DownloadState.DOWNLOADING && stats != null && stats.downloadedBytes >= 0L) {
+    stats.downloadedBytes
   } else {
     task.downloadedBytes
   }
-  val effectiveSpeed = if (state == DownloadState.DOWNLOADING && liveStats != null) {
-    liveStats.speedBytesPerSec
+  val effectiveSpeed = if (state == DownloadState.DOWNLOADING && stats != null) {
+    stats.speedBytesPerSec
   } else {
     task.speedBytesPerSec
   }
-  val effectiveEta = if (state == DownloadState.DOWNLOADING && liveStats != null) {
-    liveStats.etaSeconds
+  val effectiveEta = if (state == DownloadState.DOWNLOADING && stats != null) {
+    stats.etaSeconds
   } else {
     task.etaSeconds
   }
@@ -418,9 +419,10 @@ fun DownloadTaskCard(
               },
               shape = RoundedCornerShape(99.dp)
             ) {
+              val liveMsg = stats?.statusMessage
               Text(
-                text = if (state == DownloadState.DOWNLOADING && !liveStats?.statusMessage.isNullOrBlank()) {
-                  liveStats!!.statusMessage
+                text = if (state == DownloadState.DOWNLOADING && !liveMsg.isNullOrBlank()) {
+                  liveMsg
                 } else if (state == DownloadState.DOWNLOADING && effectiveTotal > 0L) {
                   "$pct% • Downloading"
                 } else state.label,
@@ -700,13 +702,14 @@ private fun LiveDownloadDetailsSheet(
   val context = LocalContext.current
   val state = DownloadState.fromId(task.state)
   val cat = DownloadCategory.classify(task.fileName, task.format)
-  val effectiveTotal = if (state == DownloadState.DOWNLOADING && (liveStats?.totalBytes ?: 0L) > 0L) {
-    liveStats!!.totalBytes
+  val stats = liveStats
+  val effectiveTotal = if (state == DownloadState.DOWNLOADING && (stats?.totalBytes ?: 0L) > 0L) {
+    stats?.totalBytes ?: task.totalBytes
   } else {
     task.totalBytes
   }
-  val effectiveDownloaded = if (state == DownloadState.DOWNLOADING && liveStats != null && liveStats.downloadedBytes >= 0L) {
-    liveStats.downloadedBytes
+  val effectiveDownloaded = if (state == DownloadState.DOWNLOADING && stats != null && stats.downloadedBytes >= 0L) {
+    stats.downloadedBytes
   } else {
     task.downloadedBytes
   }
@@ -761,8 +764,9 @@ private fun LiveDownloadDetailsSheet(
           modifier = Modifier.padding(14.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+          val liveMsg = stats?.statusMessage
           DiagRow("Status", when {
-            state == DownloadState.DOWNLOADING && !liveStats?.statusMessage.isNullOrBlank() -> liveStats!!.statusMessage
+            state == DownloadState.DOWNLOADING && !liveMsg.isNullOrBlank() -> liveMsg
             state == DownloadState.DOWNLOADING && effectiveTotal > 0L -> "Downloading ($pct%)"
             else -> state.label
           })
