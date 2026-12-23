@@ -5,12 +5,15 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import com.example.ui.components.safelyDestroyWebView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -332,14 +335,7 @@ fun WaybackWebViewScreen(
     )
   }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-  DisposableEffect(Unit) {
-    onDispose {
-      webViewRef?.stopLoading()
-      webViewRef?.destroy()
-      webViewRef = null
-    }
-  }
+  var rendererGeneration by remember { mutableIntStateOf(0) }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -357,7 +353,18 @@ fun WaybackWebViewScreen(
           }
         },
         actions = {
-          IconButton(onClick = { webViewRef?.reload() }) {
+          IconButton(onClick = {
+            val active = webViewRef
+            if (active != null) {
+              errorMsg = null
+              isLoading = true
+              active.reload()
+            } else if (initialUrl != null) {
+              errorMsg = null
+              isLoading = true
+              rendererGeneration += 1
+            }
+          }) {
             Icon(Icons.Default.Refresh, contentDescription = "Reload")
           }
         }
@@ -383,74 +390,95 @@ fun WaybackWebViewScreen(
         }
       }
       if (initialUrl != null) {
-        AndroidView(
-          factory = { ctx ->
-            WebView(ctx).apply {
-              settings.javaScriptEnabled = true
-              settings.domStorageEnabled = true
-              settings.builtInZoomControls = true
-              settings.displayZoomControls = false
-              settings.allowFileAccess = false
-              settings.allowContentAccess = false
-              settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                settings.safeBrowsingEnabled = true
-              }
+        key(rendererGeneration) {
+          AndroidView(
+            factory = { ctx ->
+              WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                  settings.safeBrowsingEnabled = true
+                }
 
-              val cookieManager = CookieManager.getInstance()
-              cookieManager.setAcceptCookie(false)
-              cookieManager.setAcceptThirdPartyCookies(this, false)
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.setAcceptCookie(false)
+                cookieManager.setAcceptThirdPartyCookies(this, false)
 
-              webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                  view: WebView?,
-                  request: WebResourceRequest?
-                ): Boolean {
-                  val targetUri = request?.url ?: return true
-                  if (isAllowedWaybackUri(targetUri)) {
-                    return false
+                webViewClient = object : WebViewClient() {
+                  override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                  ): Boolean {
+                    val targetUri = request?.url ?: return true
+                    if (isAllowedWaybackUri(targetUri)) {
+                      return false
+                    }
+                    val scheme = targetUri.scheme?.lowercase()
+                    if (scheme == "http" || scheme == "https") {
+                      runCatching {
+                        ctx.startActivity(
+                          Intent(Intent.ACTION_VIEW, targetUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                      }
+                    }
+                    return true
                   }
-                  val scheme = targetUri.scheme?.lowercase()
-                  if (scheme == "http" || scheme == "https") {
-                    runCatching {
-                      ctx.startActivity(
-                        Intent(Intent.ACTION_VIEW, targetUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                      )
+
+                  override fun onPageFinished(view: WebView?, url: String?) {
+                    isLoading = false
+                    if (!url.isNullOrBlank()) currentUrl = url
+                  }
+
+                  override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                  ) {
+                    if (request?.isForMainFrame == true) {
+                      isLoading = false
+                      errorMsg = "Some archived resources could not be loaded from Wayback."
                     }
                   }
-                  return true
-                }
 
-                override fun onPageFinished(view: WebView?, url: String?) {
-                  isLoading = false
-                  if (!url.isNullOrBlank()) currentUrl = url
-                }
-
-                override fun onReceivedError(
-                  view: WebView?,
-                  request: WebResourceRequest?,
-                  error: WebResourceError?
-                ) {
-                  if (request?.isForMainFrame == true) {
+                  override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?
+                  ): Boolean {
+                    if (webViewRef === view) {
+                      webViewRef = null
+                    }
+                    safelyDestroyWebView(view)
                     isLoading = false
-                    errorMsg = "Some archived resources could not be loaded from Wayback."
+                    errorMsg = "The page renderer stopped unexpectedly. Tap Reload to try again."
+                    return true
                   }
                 }
-              }
 
-              cookieManager.removeAllCookies {
-                cookieManager.flush()
-                post {
-                  if (webViewRef != null) {
-                    loadUrl(initialUrl)
+                cookieManager.removeAllCookies {
+                  cookieManager.flush()
+                  post {
+                    if (webViewRef === this@apply) {
+                      loadUrl(initialUrl)
+                    }
                   }
                 }
+                webViewRef = this
               }
-              webViewRef = this
-            }
-          },
-          modifier = Modifier.fillMaxSize()
-        )
+            },
+            onRelease = { wv ->
+              if (webViewRef === wv) {
+                webViewRef = null
+              }
+              safelyDestroyWebView(wv)
+            },
+            modifier = Modifier.fillMaxSize()
+          )
+        }
       }
     }
   }

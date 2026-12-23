@@ -5,7 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
 import android.os.Looper
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -17,13 +19,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,10 +38,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -49,6 +57,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.reader.EpubArchiveServer
@@ -102,6 +111,9 @@ fun EpubWebView(
   var createdWebView by remember { mutableStateOf<WebView?>(null) }
   var loadedKey by remember { mutableStateOf("") }
   var isPageBooted by remember { mutableStateOf(false) }
+  var rendererGeneration by remember { mutableIntStateOf(0) }
+  var autoRetryCount by remember { mutableIntStateOf(0) }
+  var rendererCrashed by remember { mutableStateOf(false) }
 
   val bridge: EpubJsBridge = remember {
     EpubJsBridge(
@@ -118,114 +130,175 @@ fun EpubWebView(
     )
   }
 
-  DisposableEffect(Unit) {
-    onDispose {
-      webViewRef(null)
-      createdWebView?.let { wv ->
-        runCatching {
-          wv.stopLoading()
-          wv.removeJavascriptInterface("LibrixBridge")
-          wv.destroy()
+  if (rendererCrashed) {
+    Box(
+      modifier = modifier
+        .fillMaxSize()
+        .background(Color(android.graphics.Color.parseColor(renderStyle.bgHexCss)))
+        .padding(24.dp),
+      contentAlignment = Alignment.Center
+    ) {
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+      ) {
+        Text(
+          text = "The reader page stopped unexpectedly.",
+          style = MaterialTheme.typography.titleMedium,
+          color = Color(android.graphics.Color.parseColor(renderStyle.textHexCss)),
+          textAlign = TextAlign.Center
+        )
+        Text(
+          text = "Tap below to reload the current chapter.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = Color(android.graphics.Color.parseColor(renderStyle.textHexCss)).copy(alpha = 0.78f),
+          textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(4.dp))
+        Button(
+          onClick = {
+            autoRetryCount = 0
+            rendererCrashed = false
+            loadedKey = ""
+            isPageBooted = false
+            rendererGeneration += 1
+          },
+          modifier = Modifier.testTag("epub_renderer_reload_btn")
+        ) {
+          Text("Reload chapter")
         }
       }
-      createdWebView = null
+    }
+  } else {
+    key(rendererGeneration) {
+    AndroidView(
+      modifier = modifier.testTag("epub_webview"),
+      factory = { ctx ->
+        WebView(ctx).apply {
+          setBackgroundColor(android.graphics.Color.parseColor(latestStyle.bgHexCss))
+          isVerticalScrollBarEnabled = true
+          isHorizontalScrollBarEnabled = false
+          overScrollMode = WebView.OVER_SCROLL_IF_CONTENT_SCROLLS
+
+          settings.apply {
+            javaScriptEnabled = true // App-only injected JS; book scripts blocked by CSP + sanitizer
+            allowFileAccess = false
+            allowContentAccess = false
+            @Suppress("DEPRECATION")
+            allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
+            allowUniversalAccessFromFileURLs = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            domStorageEnabled = false
+            @Suppress("DEPRECATION")
+            databaseEnabled = false
+            @Suppress("DEPRECATION")
+            setGeolocationEnabled(false)
+            cacheMode = WebSettings.LOAD_NO_CACHE
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+            defaultTextEncodingName = "utf-8"
+            mediaPlaybackRequiresUserGesture = true
+          }
+
+          attachEpubBridge(bridge)
+
+          webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+              view: WebView?,
+              request: WebResourceRequest?
+            ): WebResourceResponse {
+              val uri = request?.url ?: return EpubArchiveServer.blockedResponse()
+              return archiveServer.intercept(uri.scheme, uri.host, uri.encodedPath)
+            }
+
+            override fun shouldOverrideUrlLoading(
+              view: WebView?,
+              request: WebResourceRequest?
+            ): Boolean {
+              val uri = request?.url ?: return true
+              if (EpubArchiveServer.isAllowedVirtualHost(uri.scheme, uri.host)) {
+                val full = "${EpubArchiveServer.EPUB_VIRTUAL_ORIGIN}${uri.encodedPath.orEmpty()}"
+                val frag = uri.fragment.orEmpty()
+                mainHandler.post { latestOnInternalLink(full, frag) }
+              }
+              // Block all external navigation/schemes completely
+              return true
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+              super.onPageFinished(view, url)
+              val wv = view ?: return
+              if (wv !== createdWebView) return
+              autoRetryCount = 0
+              val script = EpubWebViewScripts.buildBootstrapJs(
+                style = latestStyle,
+                initialScrollY = latestInitialScrollY,
+                initialFragment = latestInitialFragment,
+                highlights = latestHighlights,
+                searchQuery = latestPendingSearch
+              )
+              wv.evaluateJavascript(script, null)
+              if (!latestInitialFragment.isNullOrBlank()) {
+                mainHandler.post { latestOnFragmentConsumed() }
+              }
+              if (!latestPendingSearch.isNullOrBlank()) {
+                mainHandler.post { latestOnSearchConsumed() }
+              }
+            }
+
+            override fun onRenderProcessGone(
+              view: WebView?,
+              detail: RenderProcessGoneDetail?
+            ): Boolean {
+              mainHandler.post {
+                if (view === createdWebView) {
+                  createdWebView = null
+                  webViewRef(null)
+                }
+                safelyDestroyWebView(view, "LibrixBridge")
+                loadedKey = ""
+                isPageBooted = false
+                if (autoRetryCount < 1) {
+                  autoRetryCount += 1
+                  rendererGeneration += 1
+                } else {
+                  rendererCrashed = true
+                }
+              }
+              return true
+            }
+          }
+
+          createdWebView = this
+          webViewRef(this)
+        }
+      },
+      update = { wv ->
+        if (wv !== createdWebView) return@AndroidView
+        val key = "$chapterReloadKey|$chapterUrl"
+        if (loadedKey != key) {
+          loadedKey = key
+          isPageBooted = false
+          wv.setBackgroundColor(android.graphics.Color.parseColor(renderStyle.bgHexCss))
+          wv.loadUrl(chapterUrl)
+        }
+      },
+      onRelease = { wv ->
+        if (createdWebView === wv) {
+          createdWebView = null
+          webViewRef(null)
+        }
+        safelyDestroyWebView(wv, "LibrixBridge")
+      }
+    )
     }
   }
-
-  AndroidView(
-    modifier = modifier.testTag("epub_webview"),
-    factory = { ctx ->
-      WebView(ctx).apply {
-        setBackgroundColor(android.graphics.Color.parseColor(latestStyle.bgHexCss))
-        isVerticalScrollBarEnabled = true
-        isHorizontalScrollBarEnabled = false
-        overScrollMode = WebView.OVER_SCROLL_IF_CONTENT_SCROLLS
-
-        settings.apply {
-          javaScriptEnabled = true // App-only injected JS; book scripts blocked by CSP + sanitizer
-          allowFileAccess = false
-          allowContentAccess = false
-          @Suppress("DEPRECATION")
-          allowFileAccessFromFileURLs = false
-          @Suppress("DEPRECATION")
-          allowUniversalAccessFromFileURLs = false
-          javaScriptCanOpenWindowsAutomatically = false
-          setSupportMultipleWindows(false)
-          mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-          domStorageEnabled = false
-          @Suppress("DEPRECATION")
-          databaseEnabled = false
-          @Suppress("DEPRECATION")
-          setGeolocationEnabled(false)
-          cacheMode = WebSettings.LOAD_NO_CACHE
-          useWideViewPort = true
-          loadWithOverviewMode = true
-          setSupportZoom(false)
-          builtInZoomControls = false
-          displayZoomControls = false
-          defaultTextEncodingName = "utf-8"
-          mediaPlaybackRequiresUserGesture = true
-        }
-
-        attachEpubBridge(bridge)
-
-        webViewClient = object : WebViewClient() {
-          override fun shouldInterceptRequest(
-            view: WebView?,
-            request: WebResourceRequest?
-          ): WebResourceResponse {
-            val uri = request?.url ?: return EpubArchiveServer.blockedResponse()
-            return archiveServer.intercept(uri.scheme, uri.host, uri.encodedPath)
-          }
-
-          override fun shouldOverrideUrlLoading(
-            view: WebView?,
-            request: WebResourceRequest?
-          ): Boolean {
-            val uri = request?.url ?: return true
-            if (EpubArchiveServer.isAllowedVirtualHost(uri.scheme, uri.host)) {
-              val full = "${EpubArchiveServer.EPUB_VIRTUAL_ORIGIN}${uri.encodedPath.orEmpty()}"
-              val frag = uri.fragment.orEmpty()
-              mainHandler.post { latestOnInternalLink(full, frag) }
-            }
-            // Block all external navigation/schemes completely
-            return true
-          }
-
-          override fun onPageFinished(view: WebView?, url: String?) {
-            super.onPageFinished(view, url)
-            val wv = view ?: return
-            val script = EpubWebViewScripts.buildBootstrapJs(
-              style = latestStyle,
-              initialScrollY = latestInitialScrollY,
-              initialFragment = latestInitialFragment,
-              highlights = latestHighlights,
-              searchQuery = latestPendingSearch
-            )
-            wv.evaluateJavascript(script, null)
-            if (!latestInitialFragment.isNullOrBlank()) {
-              mainHandler.post { latestOnFragmentConsumed() }
-            }
-            if (!latestPendingSearch.isNullOrBlank()) {
-              mainHandler.post { latestOnSearchConsumed() }
-            }
-          }
-        }
-
-        createdWebView = this
-        webViewRef(this)
-      }
-    },
-    update = { wv ->
-      val key = "$chapterReloadKey|$chapterUrl"
-      if (loadedKey != key) {
-        loadedKey = key
-        isPageBooted = false
-        wv.setBackgroundColor(android.graphics.Color.parseColor(renderStyle.bgHexCss))
-        wv.loadUrl(chapterUrl)
-      }
-    }
-  )
 
   // Live theme / font / margin / justify updates without reloading chapter
   LaunchedEffect(renderStyle, isPageBooted) {
@@ -301,6 +374,7 @@ fun ZoomableImageOverlay(
 
   var scale by remember(imageUrl) { mutableFloatStateOf(1f) }
   var offset by remember(imageUrl) { mutableStateOf(Offset.Zero) }
+  var svgRenderFailed by remember(imageUrl) { mutableStateOf(false) }
   val transformState = rememberTransformableState { zoomChange, panChange, _ ->
     val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
     scale = nextScale
@@ -318,7 +392,7 @@ fun ZoomableImageOverlay(
         color = Color.White,
         modifier = Modifier.align(Alignment.Center)
       )
-      payload == null -> Text(
+      payload == null || svgRenderFailed -> Text(
         text = "Unable to display this image.",
         color = Color.White,
         style = MaterialTheme.typography.bodyMedium,
@@ -384,15 +458,23 @@ fun ZoomableImageOverlay(
                   view: WebView?,
                   request: WebResourceRequest?
                 ): Boolean = true
+
+                override fun onRenderProcessGone(
+                  view: WebView?,
+                  detail: RenderProcessGoneDetail?
+                ): Boolean {
+                  view?.post {
+                    safelyDestroyWebView(view)
+                    svgRenderFailed = true
+                  } ?: run { svgRenderFailed = true }
+                  return true
+                }
               }
               loadUrl("${EpubArchiveServer.EPUB_VIRTUAL_ORIGIN}/__svg_preview__.html")
             }
           },
           onRelease = { wv ->
-            runCatching {
-              wv.stopLoading()
-              wv.destroy()
-            }
+            safelyDestroyWebView(wv)
           }
         )
       }
@@ -469,6 +551,18 @@ private fun decodeDownsampledBitmap(bytes: ByteArray, maxDimPx: Int): Bitmap? {
     }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
   }.getOrNull()
+}
+
+internal fun safelyDestroyWebView(view: WebView?, removeBridgeName: String? = null) {
+  view ?: return
+  runCatching {
+    view.stopLoading()
+    if (removeBridgeName != null) {
+      view.removeJavascriptInterface(removeBridgeName)
+    }
+    (view.parent as? ViewGroup)?.removeView(view)
+    view.destroy()
+  }
 }
 
 private fun WebView.attachEpubBridge(bridge: EpubJsBridge) {

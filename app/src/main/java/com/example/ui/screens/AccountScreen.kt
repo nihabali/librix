@@ -3,11 +3,15 @@ package com.example.ui.screens
 import android.annotation.SuppressLint
 import android.os.Build
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import com.example.ui.components.safelyDestroyWebView
 import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -984,6 +988,8 @@ private fun BrowserSignInPane(
 ) {
   val sessionCaptured = remember { AtomicBoolean(false) }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
+  var rendererGeneration by remember { mutableIntStateOf(0) }
+  var rendererError by remember { mutableStateOf<String?>(null) }
 
   fun clearWebViewSessionData(view: WebView?) {
     val cookieManager = CookieManager.getInstance()
@@ -1006,8 +1012,6 @@ private fun BrowserSignInPane(
   DisposableEffect(Unit) {
     onDispose {
       clearWebViewSessionData(webViewRef)
-      webViewRef?.destroy()
-      webViewRef = null
     }
   }
 
@@ -1024,41 +1028,88 @@ private fun BrowserSignInPane(
         captureOnceIfReady(cookies, webViewRef)
       }) { Text("Complete") }
     }
-    AndroidView(
-      factory = { ctx ->
-        WebView(ctx).apply {
-          settings.javaScriptEnabled = true
-          settings.domStorageEnabled = true
-          settings.allowFileAccess = false
-          settings.allowContentAccess = false
-          settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            settings.safeBrowsingEnabled = true
-          }
-          val cookieManager = CookieManager.getInstance()
-          cookieManager.setAcceptCookie(true)
-          cookieManager.setAcceptThirdPartyCookies(this, false)
-          webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(
-              view: WebView?,
-              request: WebResourceRequest?
-            ): Boolean {
-              val url = request?.url?.toString().orEmpty()
-              return !FormatUtils.isAllowedArchiveDownloadUrl(url)
+    val currentError = rendererError
+    if (currentError != null) {
+      Box(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        contentAlignment = Alignment.Center
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+          Text(
+            text = currentError,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+          )
+          Button(
+            onClick = {
+              rendererError = null
+              rendererGeneration += 1
             }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-              if (!url.isNullOrBlank() && !FormatUtils.isAllowedArchiveDownloadUrl(url)) return
-              val cookies = CookieManager.getInstance().getCookie("https://archive.org").orEmpty()
-              captureOnceIfReady(cookies, view)
-            }
+          ) {
+            Text("Retry")
           }
-          webViewRef = this
-          loadUrl(ExternalLinksConfig.INTERNET_ARCHIVE_LOGIN)
         }
-      },
-      modifier = Modifier.fillMaxSize()
-    )
+      }
+    } else {
+      key(rendererGeneration) {
+        AndroidView(
+          factory = { ctx ->
+            WebView(ctx).apply {
+              settings.javaScriptEnabled = true
+              settings.domStorageEnabled = true
+              settings.allowFileAccess = false
+              settings.allowContentAccess = false
+              settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                settings.safeBrowsingEnabled = true
+              }
+              val cookieManager = CookieManager.getInstance()
+              cookieManager.setAcceptCookie(true)
+              cookieManager.setAcceptThirdPartyCookies(this, false)
+              webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                  view: WebView?,
+                  request: WebResourceRequest?
+                ): Boolean {
+                  val url = request?.url?.toString().orEmpty()
+                  return !FormatUtils.isAllowedArchiveDownloadUrl(url)
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                  if (!url.isNullOrBlank() && !FormatUtils.isAllowedArchiveDownloadUrl(url)) return
+                  val cookies = CookieManager.getInstance().getCookie("https://archive.org").orEmpty()
+                  captureOnceIfReady(cookies, view)
+                }
+
+                override fun onRenderProcessGone(
+                  view: WebView?,
+                  detail: RenderProcessGoneDetail?
+                ): Boolean {
+                  if (webViewRef === view) {
+                    webViewRef = null
+                  }
+                  safelyDestroyWebView(view)
+                  rendererError = "The sign-in page stopped unexpectedly. Tap Retry to continue."
+                  return true
+                }
+              }
+              webViewRef = this
+              loadUrl(ExternalLinksConfig.INTERNET_ARCHIVE_LOGIN)
+            }
+          },
+          onRelease = { wv ->
+            if (webViewRef === wv) {
+              webViewRef = null
+            }
+            safelyDestroyWebView(wv)
+          },
+          modifier = Modifier.fillMaxSize()
+        )
+      }
+    }
   }
 }
 
