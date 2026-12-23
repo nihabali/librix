@@ -60,6 +60,19 @@
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
 
+# libVLC (JNI classes, native methods, EventListener callbacks, widgets)
+-keep class org.videolan.libvlc.** { *; }
+-keep interface org.videolan.libvlc.** { *; }
+-keepclassmembers class org.videolan.libvlc.** {
+    native <methods>;
+    <init>(...);
+    *;
+}
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+-dontwarn org.videolan.**
+
 # WorkManager
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);

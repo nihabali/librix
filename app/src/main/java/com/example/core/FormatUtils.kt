@@ -157,6 +157,44 @@ object FormatUtils {
     return clean.take(16)
   }
 
+  /**
+   * Canonical list of supported video file extensions shared across models,
+   * navigation, uploads, and playback engine selection.
+   */
+  val VIDEO_EXTENSIONS: Set<String> = setOf(
+    "mp4", "m4v", "mkv", "webm", "ogv", "avi", "mov",
+    "mpg", "mpeg", "wmv", "flv", "3gp", "ts", "m2ts", "vob"
+  )
+
+  /**
+   * Extensions routed directly to libVLC because Media3 ExoPlayer lacks
+   * reliable built-in decoding (e.g., Theora .ogv, legacy containers).
+   */
+  val VLC_PREFERRED_EXTENSIONS: Set<String> = setOf(
+    "ogv", "avi", "mpg", "mpeg", "wmv", "flv", "vob"
+  )
+
+  fun fileExtensionOf(fileNameOrUrl: String): String {
+    val clean = fileNameOrUrl
+      .substringBefore('#')
+      .substringBefore('?')
+      .substringAfterLast('/')
+      .substringAfterLast('\\')
+    val dot = clean.lastIndexOf('.')
+    if (dot < 0 || dot == clean.lastIndex) return ""
+    return clean.substring(dot + 1).lowercase(Locale.US)
+  }
+
+  fun isVideoFileName(fileNameOrUrl: String): Boolean {
+    val ext = fileExtensionOf(fileNameOrUrl)
+    return ext.isNotEmpty() && ext in VIDEO_EXTENSIONS
+  }
+
+  fun prefersLibVlc(fileNameOrUrl: String): Boolean {
+    val ext = fileExtensionOf(fileNameOrUrl)
+    return ext.isNotEmpty() && ext in VLC_PREFERRED_EXTENSIONS
+  }
+
   fun downloadUrlFor(identifier: String, fileName: String): String {
     val encodedPath = fileName.split("/").joinToString("/") { segment ->
       java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")

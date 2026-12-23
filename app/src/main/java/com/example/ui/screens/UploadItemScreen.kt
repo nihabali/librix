@@ -138,7 +138,7 @@ fun UploadItemScreen(
       mediaType = when {
         lower.endsWith(".pdf") || lower.endsWith(".epub") || lower.endsWith(".txt") || lower.endsWith(".djvu") -> "texts"
         lower.endsWith(".mp3") || lower.endsWith(".flac") || lower.endsWith(".ogg") || lower.endsWith(".m4a") || lower.endsWith(".wav") -> "audio"
-        lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") || lower.endsWith(".mov") -> "movies"
+        com.example.core.FormatUtils.isVideoFileName(name) -> "movies"
         lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") || lower.endsWith(".webp") || lower.endsWith(".gif") -> "image"
         lower.endsWith(".apk") || lower.endsWith(".iso") || lower.endsWith(".zip") || lower.endsWith(".tar") -> "software"
         else -> "data"

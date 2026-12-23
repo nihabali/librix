@@ -297,8 +297,7 @@ fun LibrixAppRoot(
         )
         navController.navigate(LibrixRoutes.AUDIO_PLAYER)
       }
-      lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") ||
-        lower.endsWith(".ogv") || lower.endsWith(".m4v") -> {
+      com.example.core.FormatUtils.isVideoFileName(task.fileName) -> {
         navController.navigate(
           LibrixRoutes.videoPlayer(
             id = task.identifier,

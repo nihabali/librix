@@ -148,9 +148,7 @@ enum class DownloadCategory(val id: String, val label: String, val folderName: S
           lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".bmp") ||
           lower.endsWith(".svg") || lower.endsWith(".tiff") || fmt.contains("jpeg") ||
           fmt.contains("png") -> IMAGES
-        lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") ||
-          lower.endsWith(".avi") || lower.endsWith(".mov") || lower.endsWith(".ogv") ||
-          lower.endsWith(".m4v") || lower.endsWith(".flv") || fmt.contains("mpeg4") ||
+        com.example.core.FormatUtils.isVideoFileName(fileName) || fmt.contains("mpeg4") ||
           fmt.contains("h.264") -> VIDEOS
         lower.endsWith(".mp3") || lower.endsWith(".ogg") || lower.endsWith(".flac") ||
           lower.endsWith(".m4a") || lower.endsWith(".wav") || lower.endsWith(".opus") ||

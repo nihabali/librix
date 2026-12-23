@@ -5,6 +5,7 @@ import java.io.File
 import java.io.StringReader
 import java.net.URLDecoder
 import java.util.zip.ZipEntry
+import java.util.zip.ZipException
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -12,6 +13,31 @@ import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import kotlin.coroutines.coroutineContext
+
+sealed class EpubLoadException(message: String, cause: Throwable? = null) : Exception(message, cause) {
+  class InvalidZip(
+    message: String = "This EPUB file is incomplete or not a valid ZIP archive.",
+    cause: Throwable? = null
+  ) : EpubLoadException(message, cause)
+
+  class DrmProtected(
+    message: String = "This EPUB is DRM-encrypted and cannot be opened in Librix. Please read it with an authorized reader app."
+  ) : EpubLoadException(message)
+
+  class CorruptArchive(
+    message: String = "This EPUB archive is corrupted or missing required book metadata.",
+    cause: Throwable? = null
+  ) : EpubLoadException(message, cause)
+
+  class RestrictedAccess(
+    val httpCode: Int = 403,
+    message: String = "This book is restricted or borrow-only on Internet Archive (HTTP $httpCode). Sign in or borrow it on archive.org."
+  ) : EpubLoadException(message)
+
+  class NoChapters(
+    message: String = "No readable chapters were found inside this EPUB."
+  ) : EpubLoadException(message)
+}
 
 data class EpubBlock(
   val text: String,
@@ -23,8 +49,11 @@ data class EpubChapter(
   val index: Int,
   val title: String,
   val href: String,
-  val blocks: List<EpubBlock>
+  val blocks: List<EpubBlock>,
+  val normalizedPath: String = href.substringBefore('#').trimStart('/')
 ) {
+  val hasText: Boolean get() = blocks.isNotEmpty()
+
   val estimatedMinutes: Int by lazy {
     val words = blocks.sumOf { b ->
       var count = 0
@@ -46,7 +75,9 @@ data class EpubChapter(
 data class EpubBook(
   val title: String,
   val creator: String,
-  val chapters: List<EpubChapter>
+  val chapters: List<EpubChapter>,
+  val opfDir: String = "",
+  val coverPath: String? = null
 )
 
 object EpubParser {
@@ -65,24 +96,51 @@ object EpubParser {
   ): Result<EpubBook> = withContext(Dispatchers.IO) {
     runCatching {
       onProgress(5, "Opening EPUB archive…")
-      ZipFile(epubFile).use { zip ->
-        val entriesIndex = buildEntriesIndex(zip)
+      if (!EpubArchiveServer.isValidZipFile(epubFile)) {
+        throw EpubLoadException.InvalidZip()
+      }
 
-        val containerXml = readEntryText(zip, entriesIndex, "META-INF/container.xml")
+      val zip = try {
+        ZipFile(epubFile)
+      } catch (ze: ZipException) {
+        throw EpubLoadException.InvalidZip(cause = ze)
+      } catch (t: Throwable) {
+        throw EpubLoadException.CorruptArchive(
+          message = "Unable to open this EPUB archive. The file may be damaged.",
+          cause = t
+        )
+      }
+
+      zip.use { archive ->
+        val entriesIndex = try {
+          buildEntriesIndex(archive)
+        } catch (t: Throwable) {
+          throw EpubLoadException.CorruptArchive(cause = t)
+        }
+
+        if (entriesIndex.isEmpty()) {
+          throw EpubLoadException.CorruptArchive("This EPUB archive is empty or damaged.")
+        }
+
+        if (EpubArchiveServer.detectDrm(archive, entriesIndex)) {
+          throw EpubLoadException.DrmProtected()
+        }
+
+        val containerXml = readEntryText(archive, entriesIndex, "META-INF/container.xml")
         val opfPath = containerXml?.let { runCatching { extractOpfPath(it) }.getOrNull() }
           ?: entriesIndex.keys.firstOrNull { it.endsWith(".opf", ignoreCase = true) }
-          ?: throw IllegalArgumentException("Invalid EPUB: missing OPF package")
+          ?: throw EpubLoadException.CorruptArchive("Invalid EPUB: missing OPF package descriptor.")
 
         val normalizedOpfPath = normalizeZipPath(opfPath)
         val opfDir = normalizedOpfPath.substringBeforeLast('/', "")
-        val opfXml = readEntryText(zip, entriesIndex, normalizedOpfPath)
-          ?: throw IllegalArgumentException("Invalid EPUB: unable to read OPF package")
+        val opfXml = readEntryText(archive, entriesIndex, normalizedOpfPath)
+          ?: throw EpubLoadException.CorruptArchive("Invalid EPUB: unable to read book package file.")
 
         onProgress(12, "Reading book metadata…")
         val opf = parseOpf(opfXml)
-        val ncxTitles = parseNcxTitles(zip, entriesIndex, opf, opfDir)
+        val ncxTitles = parseNcxTitles(archive, entriesIndex, opf, opfDir)
         val navTitles = if (ncxTitles.isEmpty() || opf.navHref != null) {
-          parseNavTitles(zip, entriesIndex, opf, opfDir)
+          parseNavTitles(archive, entriesIndex, opf, opfDir)
         } else {
           emptyMap()
         }
@@ -96,7 +154,8 @@ object EpubParser {
             .filter {
               it.endsWith(".xhtml", ignoreCase = true) ||
                 it.endsWith(".html", ignoreCase = true) ||
-                it.endsWith(".htm", ignoreCase = true)
+                it.endsWith(".htm", ignoreCase = true) ||
+                it.endsWith(".xht", ignoreCase = true)
             }
             .sorted()
         }
@@ -115,16 +174,21 @@ object EpubParser {
             "$opfDir/$cleanHref"
           }
           val normalizedPath = normalizeZipPath(fullPath)
-          val xhtml = readEntryText(zip, entriesIndex, normalizedPath)
-            ?: readEntryText(zip, entriesIndex, normalizeZipPath(cleanHref))
+          val resolvedEntryPath = findEntryPath(entriesIndex, normalizedPath)
+            ?: findEntryPath(entriesIndex, normalizeZipPath(cleanHref))
             ?: return@forEachIndexed
 
+          val xhtml = readEntryText(archive, entriesIndex, resolvedEntryPath)
+            ?: return@forEachIndexed
+
+          // Always keep the spine item even if it contains only images/SVGs/dividers (no text).
           val blocks = parseXhtmlBlocks(xhtml)
-          if (blocks.isEmpty()) return@forEachIndexed
+          val hasVisualMedia = hasImageOrSvg(xhtml)
 
           val fallbackTitle = blocks.firstOrNull { it.isHeading }?.text?.take(72)
-            ?: "Chapter ${chapters.size + 1}"
+            ?: deriveFallbackTitle(cleanHref, chapters.size + 1, hasVisualMedia)
           val chapterTitle = tocTitles[normalizeZipPath(cleanHref)]
+            ?: tocTitles[resolvedEntryPath]
             ?: tocTitles[normalizedPath]
             ?: tocTitles[cleanHref.substringAfterLast('/')]
             ?: fallbackTitle
@@ -134,27 +198,100 @@ object EpubParser {
               index = chapters.size,
               title = chapterTitle,
               href = rawHref,
-              blocks = blocks
+              blocks = blocks,
+              normalizedPath = resolvedEntryPath
             )
           )
 
           if (idx == 0 || idx == total - 1 || idx % 2 == 0) {
             val pct = 15 + ((idx + 1) * 80 / total)
-            onProgress(pct.coerceIn(15, 96), "Parsing chapter ${idx + 1} of $total…")
+            onProgress(pct.coerceIn(15, 96), "Indexing chapter ${idx + 1} of $total…")
           }
         }
 
         if (chapters.isEmpty()) {
-          throw IllegalStateException("No readable text chapters found inside this EPUB.")
+          throw EpubLoadException.NoChapters()
+        }
+
+        val coverPath = opf.coverHref?.let { rawCover ->
+          val full = if (opfDir.isBlank() || rawCover.startsWith("/")) rawCover else "$opfDir/$rawCover"
+          findEntryPath(entriesIndex, normalizeZipPath(full))
+            ?: findEntryPath(entriesIndex, normalizeZipPath(rawCover))
         }
 
         onProgress(100, "Ready")
         EpubBook(
           title = opf.title.ifBlank { epubFile.nameWithoutExtension },
           creator = opf.creator.ifBlank { "Internet Archive" },
-          chapters = chapters
+          chapters = chapters,
+          opfDir = opfDir,
+          coverPath = coverPath
         )
       }
+    }
+  }
+
+  /**
+   * Matches a chapter href (raw, relative, percent-encoded, or fragment-suffixed) to a spine index.
+   */
+  fun resolveChapterIndexByHref(
+    chapters: List<EpubChapter>,
+    rawHref: String,
+    baseZipPath: String = ""
+  ): Int? {
+    val clean = rawHref.substringBefore('#').substringBefore('?').trim()
+    if (clean.isEmpty() || chapters.isEmpty()) return null
+    val decoded = safeUrlDecode(clean)
+    val normRaw = normalizeZipPath(decoded)
+    val normResolved = if (baseZipPath.isNotBlank()) {
+      EpubArchiveServer.resolveRelativePath(baseZipPath, decoded)
+    } else {
+      null
+    }
+
+    // 1. Exact normalized zip path match
+    if (normResolved != null) {
+      chapters.indexOfFirst {
+        it.normalizedPath.equals(normResolved, ignoreCase = true)
+      }.takeIf { it >= 0 }?.let { return it }
+    }
+    chapters.indexOfFirst {
+      it.normalizedPath.equals(normRaw, ignoreCase = true) ||
+        normalizeZipPath(it.href.substringBefore('#')).equals(normRaw, ignoreCase = true)
+    }.takeIf { it >= 0 }?.let { return it }
+
+    // 2. Suffix match (e.g. "ch1.xhtml" matching "OEBPS/ch1.xhtml")
+    val suffixTarget = "/${normRaw.lowercase()}"
+    chapters.indexOfFirst {
+      it.normalizedPath.lowercase().endsWith(suffixTarget) ||
+        normalizeZipPath(it.href.substringBefore('#')).equals(normRaw, ignoreCase = true)
+    }.takeIf { it >= 0 }?.let { return it }
+
+    // 3. Unique basename fallback
+    val base = normRaw.substringAfterLast('/')
+    if (base.isNotEmpty()) {
+      val matches = chapters.filter {
+        it.normalizedPath.substringAfterLast('/').equals(base, ignoreCase = true) ||
+          it.href.substringBefore('#').substringAfterLast('/').equals(base, ignoreCase = true)
+      }
+      if (matches.size == 1) return matches.first().index
+    }
+    return null
+  }
+
+  private fun hasImageOrSvg(xhtml: String): Boolean {
+    return indexOfIgnoreCase(xhtml, "<img", 0) >= 0 ||
+      indexOfIgnoreCase(xhtml, "<svg", 0) >= 0 ||
+      indexOfIgnoreCase(xhtml, "<image", 0) >= 0
+  }
+
+  private fun deriveFallbackTitle(href: String, fallbackNum: Int, hasVisualMedia: Boolean): String {
+    val stem = href.substringAfterLast('/').substringBeforeLast('.').replace('_', ' ').replace('-', ' ').trim()
+    return when {
+      stem.contains("cover", ignoreCase = true) -> "Cover"
+      hasVisualMedia && stem.equals("title", ignoreCase = true) -> "Title Page"
+      hasVisualMedia -> "Page $fallbackNum"
+      else -> "Chapter $fallbackNum"
     }
   }
 
@@ -164,7 +301,8 @@ object EpubParser {
     val manifest: Map<String, String>,
     val spineIds: List<String>,
     val tocId: String?,
-    val navHref: String?
+    val navHref: String?,
+    val coverHref: String?
   )
 
   private fun buildEntriesIndex(zip: ZipFile): Map<String, ZipEntry> {
@@ -204,6 +342,8 @@ object EpubParser {
     val spine = mutableListOf<String>()
     var tocId: String? = null
     var navHref: String? = null
+    var coverId: String? = null
+    var coverHref: String? = null
 
     runCatching {
       val parser = newParser(opfXml)
@@ -213,6 +353,12 @@ object EpubParser {
           when (parser.name.substringAfter(':').lowercase()) {
             "title" -> if (title.isBlank()) title = parser.safeNextText()
             "creator" -> if (creator.isBlank()) creator = parser.safeNextText()
+            "meta" -> {
+              if (parser.getAttributeValue(null, "name").equals("cover", ignoreCase = true)) {
+                val content = parser.getAttributeValue(null, "content")?.trim()
+                if (!content.isNullOrBlank()) coverId = content
+              }
+            }
             "item" -> {
               val id = parser.getAttributeValue(null, "id")
               val href = parser.getAttributeValue(null, "href")
@@ -220,8 +366,12 @@ object EpubParser {
               if (!id.isNullOrBlank() && !href.isNullOrBlank()) {
                 val decoded = safeUrlDecode(href.trim())
                 manifest[id] = decoded
-                if (properties.split(' ').any { it.equals("nav", ignoreCase = true) }) {
+                val props = properties.split(' ')
+                if (props.any { it.equals("nav", ignoreCase = true) }) {
                   navHref = decoded
+                }
+                if (props.any { it.equals("cover-image", ignoreCase = true) }) {
+                  coverHref = decoded
                 }
               }
             }
@@ -235,7 +385,10 @@ object EpubParser {
         event = parser.next()
       }
     }
-    return OpfInfo(title.trim(), creator.trim(), manifest, spine, tocId, navHref)
+    if (coverHref == null && coverId != null) {
+      coverHref = manifest[coverId]
+    }
+    return OpfInfo(title.trim(), creator.trim(), manifest, spine, tocId, navHref, coverHref)
   }
 
   private fun parseNcxTitles(
@@ -648,33 +801,42 @@ object EpubParser {
     return -1
   }
 
+  private fun findEntryPath(entriesIndex: Map<String, ZipEntry>, path: String): String? {
+    val normalized = normalizeZipPath(path.replace('\\', '/'))
+    val decoded = normalizeZipPath(safeUrlDecode(normalized))
+    if (entriesIndex.containsKey(normalized)) return normalized
+    if (entriesIndex.containsKey(decoded)) return decoded
+    return entriesIndex.keys.firstOrNull {
+      it.equals(normalized, ignoreCase = true) ||
+        it.equals(decoded, ignoreCase = true)
+    }
+  }
+
   private fun readEntryText(
     zip: ZipFile,
     entriesIndex: Map<String, ZipEntry>,
     path: String
   ): String? {
-    val normalized = normalizeZipPath(path.replace('\\', '/'))
-    val decoded = normalizeZipPath(safeUrlDecode(normalized))
-    val entry = entriesIndex[normalized]
-      ?: entriesIndex[decoded]
-      ?: entriesIndex.entries.firstOrNull {
-        it.key.equals(normalized, ignoreCase = true) ||
-          it.key.equals(decoded, ignoreCase = true)
-      }?.value
-      ?: return null
+    val resolvedKey = findEntryPath(entriesIndex, path) ?: return null
+    val entry = entriesIndex[resolvedKey] ?: return null
+    val ext = resolvedKey.substringAfterLast('.', "")
 
-    return zip.getInputStream(entry).use { input ->
-      val out = ByteArrayOutputStream()
-      val buffer = ByteArray(16 * 1024)
-      var total = 0
-      while (total < MAX_ENTRY_BYTES) {
-        val read = input.read(buffer, 0, minOf(buffer.size, MAX_ENTRY_BYTES - total))
-        if (read <= 0) break
-        out.write(buffer, 0, read)
-        total += read
+    val bytes = runCatching {
+      zip.getInputStream(entry).use { input ->
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0
+        while (total < MAX_ENTRY_BYTES) {
+          val read = input.read(buffer, 0, minOf(buffer.size, MAX_ENTRY_BYTES - total))
+          if (read <= 0) break
+          out.write(buffer, 0, read)
+          total += read
+        }
+        out.toByteArray()
       }
-      out.toString(Charsets.UTF_8.name())
-    }
+    }.getOrNull() ?: return null
+
+    return EpubArchiveServer.decodeBytesWithEncoding(bytes, ext).text
   }
 
   private fun safeUrlDecode(raw: String): String {

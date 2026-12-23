@@ -5,17 +5,19 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Headphones
@@ -53,7 +56,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -68,18 +70,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.media3.common.TrackGroup
 import com.example.core.FormatUtils
+import com.example.player.UnifiedTrackOption
 import com.example.ui.components.SheetScrollContainer
 import kotlin.math.abs
 
-internal data class VideoTrackOption(
-  val id: String,
-  val label: String,
-  val subtitle: String? = null,
-  val trackGroup: TrackGroup? = null,
-  val trackIndex: Int = 0
-)
+internal typealias VideoTrackOption = UnifiedTrackOption
 
 internal sealed interface VideoSleepOption {
   data object Off : VideoSleepOption
@@ -117,11 +113,11 @@ internal fun FrostedTopIconButton(
       width = 1.dp,
       color = if (highlighted) Color.White.copy(alpha = 0.32f) else Color.White.copy(alpha = 0.12f)
     ),
-    modifier = modifier.minimumInteractiveComponentSize()
+    modifier = modifier.size(48.dp)
   ) {
     Box(
       contentAlignment = Alignment.Center,
-      modifier = Modifier.size(40.dp)
+      modifier = Modifier.fillMaxSize()
     ) {
       Icon(
         imageVector = icon,
@@ -187,8 +183,7 @@ internal fun CompactVerticalHudPill(
   Surface(
     color = Color.Black.copy(alpha = 0.68f),
     shape = RoundedCornerShape(99.dp),
-    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
-    shadowElevation = 8.dp
+    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
   ) {
     Column(
       horizontalAlignment = Alignment.CenterHorizontally,
@@ -246,7 +241,6 @@ internal fun FloatingSeekPill(
     color = Color.Black.copy(alpha = 0.78f),
     shape = CircleShape,
     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-    shadowElevation = 8.dp,
     modifier = modifier
   ) {
     Row(
@@ -433,7 +427,8 @@ internal fun VideoEndedOverlay(
           OutlinedButton(
             onClick = onCancelCountdown,
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+            modifier = Modifier.heightIn(min = 48.dp)
           ) {
             Text("Cancel")
           }
@@ -441,16 +436,142 @@ internal fun VideoEndedOverlay(
           OutlinedButton(
             onClick = onClose,
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+            modifier = Modifier.heightIn(min = 48.dp)
           ) {
             Text("Close")
           }
         }
-        Button(onClick = onReplay) {
+        Button(
+          onClick = onReplay,
+          modifier = Modifier.heightIn(min = 48.dp)
+        ) {
           Icon(Icons.Default.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
           Spacer(Modifier.width(6.dp))
           Text("Replay")
         }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun VideoPlaybackErrorOverlay(
+  errorMessage: String,
+  engineSummary: String,
+  onRetry: () -> Unit,
+  onOpenExternal: () -> Unit,
+  onClose: () -> Unit,
+  modifier: Modifier = Modifier
+) {
+  Box(
+    modifier = modifier
+      .fillMaxSize()
+      .background(
+        Brush.verticalGradient(
+          listOf(
+            Color.Black.copy(alpha = 0.84f),
+            Color.Black.copy(alpha = 0.94f)
+          )
+        )
+      ),
+    contentAlignment = Alignment.Center
+  ) {
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+      modifier = Modifier
+        .padding(horizontal = 28.dp)
+    ) {
+      Surface(
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.24f),
+        shape = CircleShape,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+      ) {
+        Icon(
+          imageVector = Icons.Default.ErrorOutline,
+          contentDescription = "Playback error",
+          tint = MaterialTheme.colorScheme.error,
+          modifier = Modifier
+            .padding(14.dp)
+            .size(34.dp)
+        )
+      }
+      Text(
+        text = "Unable to Play Video",
+        color = Color.White,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center
+      )
+      Text(
+        text = errorMessage,
+        color = Color.White.copy(alpha = 0.80f),
+        style = MaterialTheme.typography.bodyMedium,
+        textAlign = TextAlign.Center,
+        maxLines = 4,
+        overflow = TextOverflow.Ellipsis
+      )
+      Surface(
+        color = Color.White.copy(alpha = 0.10f),
+        shape = RoundedCornerShape(99.dp)
+      ) {
+        Text(
+          text = engineSummary,
+          color = Color.White.copy(alpha = 0.72f),
+          style = MaterialTheme.typography.labelSmall,
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+      }
+      Spacer(Modifier.height(4.dp))
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        OutlinedButton(
+          onClick = onOpenExternal,
+          border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("video_error_open_external_btn")
+        ) {
+          Icon(
+            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+          )
+          Spacer(Modifier.width(6.dp))
+          Text("Open in another app", maxLines = 1)
+        }
+        Button(
+          onClick = onRetry,
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("video_retry_btn")
+        ) {
+          Icon(
+            imageVector = Icons.Default.Replay,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp)
+          )
+          Spacer(Modifier.width(6.dp))
+          Text("Retry", maxLines = 1)
+        }
+      }
+      Text(
+        text = "External apps cannot receive Librix login cookies, proxy, or SmartDNS settings.",
+        color = Color.White.copy(alpha = 0.50f),
+        style = MaterialTheme.typography.labelSmall,
+        textAlign = TextAlign.Center
+      )
+      TextButton(
+        onClick = onClose,
+        modifier = Modifier.heightIn(min = 48.dp)
+      ) {
+        Text("Close", color = Color.White.copy(alpha = 0.72f))
       }
     }
   }
@@ -510,7 +631,10 @@ internal fun VideoSpeedDialog(
       }
     },
     confirmButton = {
-      TextButton(onClick = onDismiss) { Text("Done") }
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.heightIn(min = 48.dp)
+      ) { Text("Done") }
     }
   )
 }
@@ -833,36 +957,40 @@ private fun SheetActionRow(
   trailing: String? = null,
   onClick: () -> Unit
 ) {
-  Row(
-    modifier = Modifier
-      .fillMaxWidth()
-      .clip(RoundedCornerShape(14.dp))
-      .clickable(onClick = onClick)
-      .height(50.dp)
-      .padding(horizontal = 12.dp),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(14.dp)
+  Surface(
+    onClick = onClick,
+    color = Color.Transparent,
+    shape = RoundedCornerShape(14.dp)
   ) {
-    Icon(
-      imageVector = icon,
-      contentDescription = null,
-      tint = MaterialTheme.colorScheme.primary,
-      modifier = Modifier.size(22.dp)
-    )
-    Text(
-      text = title,
-      style = MaterialTheme.typography.bodyLarge,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
-      modifier = Modifier.weight(1f)
-    )
-    if (!trailing.isNullOrBlank()) {
-      Text(
-        text = trailing,
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(50.dp)
+        .padding(horizontal = 12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(22.dp)
       )
+      Text(
+        text = title,
+        style = MaterialTheme.typography.bodyLarge,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f)
+      )
+      if (!trailing.isNullOrBlank()) {
+        Text(
+          text = trailing,
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1
+        )
+      }
     }
   }
 }

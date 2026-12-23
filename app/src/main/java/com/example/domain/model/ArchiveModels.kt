@@ -133,11 +133,7 @@ data class ArchiveFile(
     }
 
   val isVideo: Boolean
-    get() {
-      val lower = name.lowercase()
-      return lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") ||
-        lower.endsWith(".ogv") || lower.endsWith(".m4v")
-    }
+    get() = com.example.core.FormatUtils.isVideoFileName(name)
 
   val isSubtitle: Boolean
     get() {

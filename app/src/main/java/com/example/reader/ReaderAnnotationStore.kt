@@ -45,7 +45,8 @@ data class DrawingStroke(
   val colorArgb: Long,
   val strokeWidthFraction: Float,
   val alpha: Float,
-  val points: List<NormalizedPoint>
+  val points: List<NormalizedPoint>,
+  val chapterHref: String = ""
 )
 
 data class TextSpanHighlight(
@@ -57,17 +58,104 @@ data class TextSpanHighlight(
   val selectedText: String,
   val colorArgb: Long,
   val style: HighlightStyle = HighlightStyle.BACKGROUND,
-  val note: String = ""
+  val note: String = "",
+  val chapterHref: String = ""
 )
 
 data class BookAnnotations(
   val strokes: List<DrawingStroke> = emptyList(),
-  val textHighlights: List<TextSpanHighlight> = emptyList()
+  val textHighlights: List<TextSpanHighlight> = emptyList(),
+  val lastChapterHref: String = "",
+  val bookmarkHrefs: Map<String, String> = emptyMap()
 )
 
 object ReaderAnnotationStore {
 
   private const val DIR_NAME = "reader_annotations"
+
+  fun bookmarkKey(pageOrChapter: Int, positionLabel: String): String =
+    "$pageOrChapter|${positionLabel.trim()}"
+
+  /**
+   * Migrates saved strokes, highlights, and reading-progress href against the current EPUB spine.
+   * Entries with a stored chapterHref are matched by href so shifted chapter indexes stay aligned.
+   * Legacy entries without chapterHref keep their existing index (clamped safely) and get tagged
+   * with the resolved chapter's href for future stability.
+   */
+  fun migrateToChapters(
+    annotations: BookAnnotations,
+    chapters: List<EpubChapter>
+  ): Pair<BookAnnotations, Boolean> {
+    if (chapters.isEmpty()) return annotations to false
+    var changed = false
+    val lastIdx = chapters.lastIndex
+
+    val migratedStrokes = annotations.strokes.map { stroke ->
+      val resolvedIdx = if (stroke.chapterHref.isNotBlank()) {
+        EpubParser.resolveChapterIndexByHref(chapters, stroke.chapterHref)
+      } else {
+        null
+      }
+      val targetIdx = (resolvedIdx ?: stroke.pageOrChapter).coerceIn(0, lastIdx)
+      val targetHref = stroke.chapterHref.ifBlank {
+        chapters.getOrNull(targetIdx)?.normalizedPath.orEmpty()
+      }
+      if (targetIdx != stroke.pageOrChapter || targetHref != stroke.chapterHref) {
+        changed = true
+        stroke.copy(pageOrChapter = targetIdx, chapterHref = targetHref)
+      } else {
+        stroke
+      }
+    }
+
+    val migratedHighlights = annotations.textHighlights.map { hl ->
+      val resolvedIdx = if (hl.chapterHref.isNotBlank()) {
+        EpubParser.resolveChapterIndexByHref(chapters, hl.chapterHref)
+      } else {
+        null
+      }
+      val targetIdx = (resolvedIdx ?: hl.pageOrChapter).coerceIn(0, lastIdx)
+      val targetHref = hl.chapterHref.ifBlank {
+        chapters.getOrNull(targetIdx)?.normalizedPath.orEmpty()
+      }
+      if (targetIdx != hl.pageOrChapter || targetHref != hl.chapterHref) {
+        changed = true
+        hl.copy(pageOrChapter = targetIdx, chapterHref = targetHref)
+      } else {
+        hl
+      }
+    }
+
+    return if (changed) {
+      annotations.copy(strokes = migratedStrokes, textHighlights = migratedHighlights) to true
+    } else {
+      annotations to false
+    }
+  }
+
+  /**
+   * Resolves a Room BookmarkEntity to the best matching chapter index in the current spine.
+   */
+  fun resolveBookmarkChapterIndex(
+    bookmarkId: Long,
+    pageOrChapter: Int,
+    positionLabel: String,
+    annotations: BookAnnotations,
+    chapters: List<EpubChapter>
+  ): Int {
+    if (chapters.isEmpty()) return 0
+    val mappedHref = annotations.bookmarkHrefs[bookmarkId.toString()]
+      ?: annotations.bookmarkHrefs[bookmarkKey(pageOrChapter, positionLabel)]
+    if (!mappedHref.isNullOrBlank()) {
+      EpubParser.resolveChapterIndexByHref(chapters, mappedHref)?.let { return it }
+    }
+    if (positionLabel.isNotBlank()) {
+      chapters.indexOfFirst { it.title.equals(positionLabel.trim(), ignoreCase = true) }
+        .takeIf { it >= 0 }
+        ?.let { return it }
+    }
+    return pageOrChapter.coerceIn(0, chapters.lastIndex)
+  }
 
   fun fileFor(baseFilesDir: File, identifier: String, fileName: String): File {
     val dir = File(baseFilesDir, DIR_NAME).apply { mkdirs() }
@@ -78,6 +166,17 @@ object ReaderAnnotationStore {
 
   fun serialize(annotations: BookAnnotations): String {
     val root = JSONObject()
+    if (annotations.lastChapterHref.isNotBlank()) {
+      root.put("lastHref", annotations.lastChapterHref)
+    }
+    if (annotations.bookmarkHrefs.isNotEmpty()) {
+      val bmObj = JSONObject()
+      annotations.bookmarkHrefs.forEach { (k, v) ->
+        if (k.isNotBlank() && v.isNotBlank()) bmObj.put(k, v)
+      }
+      root.put("bookmarkHrefs", bmObj)
+    }
+
     val strokesArr = JSONArray()
     for (s in annotations.strokes) {
       if (s.points.isEmpty()) continue
@@ -88,6 +187,7 @@ object ReaderAnnotationStore {
         put("c", s.colorArgb)
         put("w", s.strokeWidthFraction.toDouble())
         put("a", s.alpha.toDouble())
+        if (s.chapterHref.isNotBlank()) put("href", s.chapterHref)
         val pts = JSONArray()
         for (pt in s.points) {
           pts.put(pt.x.toDouble())
@@ -111,6 +211,7 @@ object ReaderAnnotationStore {
         put("c", h.colorArgb)
         put("st", h.style.id)
         put("n", h.note)
+        if (h.chapterHref.isNotBlank()) put("href", h.chapterHref)
       }
       hlArr.put(obj)
     }
@@ -123,6 +224,19 @@ object ReaderAnnotationStore {
     if (trimmed.isEmpty()) return BookAnnotations()
     return runCatching {
       val root = JSONObject(trimmed)
+      val lastHref = root.optString("lastHref", "")
+      val bmObj = root.optJSONObject("bookmarkHrefs")
+      val bookmarkHrefs = buildMap<String, String> {
+        if (bmObj != null) {
+          val keys = bmObj.keys()
+          while (keys.hasNext()) {
+            val k = keys.next()
+            val v = bmObj.optString(k, "")
+            if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+          }
+        }
+      }
+
       val strokesArr = root.optJSONArray("strokes") ?: JSONArray()
       val strokes = buildList {
         for (i in 0 until strokesArr.length()) {
@@ -149,7 +263,8 @@ object ReaderAnnotationStore {
               colorArgb = obj.optLong("c", 0xFF1F2937L),
               strokeWidthFraction = obj.optDouble("w", 0.008).toFloat().coerceIn(0.001f, 0.15f),
               alpha = obj.optDouble("a", 1.0).toFloat().coerceIn(0.05f, 1f),
-              points = points
+              points = points,
+              chapterHref = obj.optString("href", "")
             )
           )
         }
@@ -171,12 +286,18 @@ object ReaderAnnotationStore {
               selectedText = obj.optString("txt", ""),
               colorArgb = obj.optLong("c", 0xFFFDE047L),
               style = HighlightStyle.fromId(obj.optString("st", HighlightStyle.BACKGROUND.id)),
-              note = obj.optString("n", "")
+              note = obj.optString("n", ""),
+              chapterHref = obj.optString("href", "")
             )
           )
         }
       }
-      BookAnnotations(strokes = strokes, textHighlights = highlights)
+      BookAnnotations(
+        strokes = strokes,
+        textHighlights = highlights,
+        lastChapterHref = lastHref,
+        bookmarkHrefs = bookmarkHrefs
+      )
     }.getOrDefault(BookAnnotations())
   }
 

@@ -214,7 +214,8 @@ internal fun InlineTextHighlightDialog(
   onSave: (TextSpanHighlight) -> Unit,
   onDelete: (String) -> Unit,
   onCopied: () -> Unit,
-  onDismiss: () -> Unit
+  onDismiss: () -> Unit,
+  chapterHref: String = ""
 ) {
   val clipboard = LocalClipboardManager.current
   val words = remember(blockText) { splitWordSpans(blockText) }
@@ -405,7 +406,8 @@ internal fun InlineTextHighlightDialog(
               selectedText = snippet.take(300),
               colorArgb = selectedColor,
               style = selectedStyle,
-              note = note.trim()
+              note = note.trim(),
+              chapterHref = chapterHref
             )
           )
         },
@@ -432,7 +434,9 @@ internal fun EpubTocAndSearchSheet(
   onDeleteBookmark: (Long) -> Unit,
   onDeleteHighlight: (String) -> Unit,
   onClearAllDrawings: () -> Unit,
-  onDismiss: () -> Unit
+  onDismiss: () -> Unit,
+  annotations: com.example.reader.BookAnnotations = com.example.reader.BookAnnotations(),
+  onSelectSearchHit: ((chapterIndex: Int, query: String) -> Unit)? = null
 ) {
   var tocTab by remember { mutableIntStateOf(0) }
   var searchQuery by remember { mutableStateOf("") }
@@ -543,7 +547,11 @@ internal fun EpubTocAndSearchSheet(
                   modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
-                      onSelectChapter(hit.chapterIndex)
+                      if (onSelectSearchHit != null) {
+                        onSelectSearchHit(hit.chapterIndex, searchQuery.trim())
+                      } else {
+                        onSelectChapter(hit.chapterIndex)
+                      }
                       onDismiss()
                     }
                 ) {
@@ -576,13 +584,20 @@ internal fun EpubTocAndSearchSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp)
           ) {
             items(bookmarks, key = { it.id }, contentType = { "epub_bookmark" }) { bm ->
+              val resolvedIdx = com.example.reader.ReaderAnnotationStore.resolveBookmarkChapterIndex(
+                bookmarkId = bm.id,
+                pageOrChapter = bm.pageOrChapter,
+                positionLabel = bm.positionLabel,
+                annotations = annotations,
+                chapters = book.chapters
+              )
               Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                   .fillMaxWidth()
                   .clickable {
-                    onSelectChapter(bm.pageOrChapter.coerceIn(0, book.chapters.lastIndex))
+                    onSelectChapter(resolvedIdx)
                     onDismiss()
                   }
               ) {
@@ -591,7 +606,7 @@ internal fun EpubTocAndSearchSheet(
                   Spacer(Modifier.width(10.dp))
                   Column(modifier = Modifier.weight(1f)) {
                     Text(bm.positionLabel, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Chapter ${bm.pageOrChapter + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Chapter ${resolvedIdx + 1}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                   }
                   IconButton(onClick = { onDeleteBookmark(bm.id) }) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete bookmark", modifier = Modifier.size(18.dp))

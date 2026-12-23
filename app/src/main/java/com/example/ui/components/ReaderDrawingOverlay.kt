@@ -92,7 +92,10 @@ fun ReaderDrawingOverlay(
   activeStrokeWidthFraction: Float,
   onStrokeCompleted: (DrawingStroke) -> Unit,
   onEraseStrokeIds: (Set<String>) -> Unit,
-  modifier: Modifier = Modifier
+  modifier: Modifier = Modifier,
+  chapterHref: String = "",
+  verticalScrollOffsetPx: Float = 0f,
+  virtualContentHeightPx: Float = 0f
 ) {
   val livePoints = remember(pageOrChapter) { mutableStateListOf<NormalizedPoint>() }
   val currentTool by rememberUpdatedState(activeTool)
@@ -101,17 +104,22 @@ fun ReaderDrawingOverlay(
   val currentStrokes by rememberUpdatedState(strokes)
   val currentOnComplete by rememberUpdatedState(onStrokeCompleted)
   val currentOnErase by rememberUpdatedState(onEraseStrokeIds)
+  val currentChapterHref by rememberUpdatedState(chapterHref)
+  val currentScrollY by rememberUpdatedState(verticalScrollOffsetPx)
+  val currentVirtualH by rememberUpdatedState(virtualContentHeightPx)
 
   val gestureModifier = if (activeTool.isDrawingTool) {
     Modifier.pointerInput(pageOrChapter, activeTool) {
       detectDragGestures(
         onDragStart = { offset ->
           val w = size.width.toFloat().coerceAtLeast(1f)
-          val h = size.height.toFloat().coerceAtLeast(1f)
+          val viewH = size.height.toFloat().coerceAtLeast(1f)
+          val effH = if (currentVirtualH > 1f) currentVirtualH else viewH
+          val effScroll = if (currentVirtualH > 1f) currentScrollY.coerceAtLeast(0f) else 0f
           val nx = (offset.x / w).coerceIn(0f, 1f)
-          val ny = (offset.y / h).coerceIn(0f, 1f)
+          val ny = ((offset.y + effScroll) / effH).coerceIn(0f, 1f)
           if (currentTool == AnnotationTool.ERASER) {
-            val hits = findHitStrokeIds(currentStrokes, nx, ny, threshold = 0.032f)
+            val hits = findHitStrokeIds(currentStrokes, nx, ny, threshold = 0.032f, aspectY = (effH / w).coerceIn(1f, 8f))
             if (hits.isNotEmpty()) currentOnErase(hits)
           } else {
             livePoints.clear()
@@ -121,15 +129,17 @@ fun ReaderDrawingOverlay(
         onDrag = { change, _ ->
           change.consume()
           val w = size.width.toFloat().coerceAtLeast(1f)
-          val h = size.height.toFloat().coerceAtLeast(1f)
+          val viewH = size.height.toFloat().coerceAtLeast(1f)
+          val effH = if (currentVirtualH > 1f) currentVirtualH else viewH
+          val effScroll = if (currentVirtualH > 1f) currentScrollY.coerceAtLeast(0f) else 0f
           val nx = (change.position.x / w).coerceIn(0f, 1f)
-          val ny = (change.position.y / h).coerceIn(0f, 1f)
+          val ny = ((change.position.y + effScroll) / effH).coerceIn(0f, 1f)
           if (currentTool == AnnotationTool.ERASER) {
-            val hits = findHitStrokeIds(currentStrokes, nx, ny, threshold = 0.032f)
+            val hits = findHitStrokeIds(currentStrokes, nx, ny, threshold = 0.032f, aspectY = (effH / w).coerceIn(1f, 8f))
             if (hits.isNotEmpty()) currentOnErase(hits)
           } else {
             val last = livePoints.lastOrNull()
-            if (last == null || hypot(nx - last.x, ny - last.y) > 0.002f) {
+            if (last == null || hypot(nx - last.x, (ny - last.y) * (effH / w).coerceAtLeast(1f)) > 0.002f) {
               livePoints.add(NormalizedPoint(nx, ny))
             }
           }
@@ -146,7 +156,8 @@ fun ReaderDrawingOverlay(
                 colorArgb = currentColor,
                 strokeWidthFraction = (currentWidth * widthMult).coerceIn(0.002f, 0.12f),
                 alpha = alphaVal,
-                points = pointsCopy
+                points = pointsCopy,
+                chapterHref = currentChapterHref
               )
             )
           }
@@ -164,8 +175,10 @@ fun ReaderDrawingOverlay(
   Canvas(
     modifier = modifier.then(gestureModifier)
   ) {
+    val effH = if (virtualContentHeightPx > 1f) virtualContentHeightPx else size.height
+    val effScroll = if (virtualContentHeightPx > 1f) verticalScrollOffsetPx.coerceAtLeast(0f) else 0f
     for (stroke in strokes) {
-      drawNormalizedStroke(stroke)
+      drawNormalizedStroke(stroke, effH, effScroll)
     }
     if (livePoints.isNotEmpty() && activeTool != AnnotationTool.ERASER && activeTool.isDrawingTool) {
       val (widthMult, alphaVal) = toolWidthAndAlpha(activeTool)
@@ -177,8 +190,11 @@ fun ReaderDrawingOverlay(
           colorArgb = activeColorArgb,
           strokeWidthFraction = (activeStrokeWidthFraction * widthMult).coerceIn(0.002f, 0.12f),
           alpha = alphaVal,
-          points = livePoints
-        )
+          points = livePoints,
+          chapterHref = chapterHref
+        ),
+        effH,
+        effScroll
       )
     }
   }
@@ -191,25 +207,31 @@ private fun toolWidthAndAlpha(tool: AnnotationTool): Pair<Float, Float> = when (
   else -> 1.0f to 1.0f
 }
 
-private fun DrawScope.drawNormalizedStroke(stroke: DrawingStroke) {
+private fun DrawScope.drawNormalizedStroke(
+  stroke: DrawingStroke,
+  virtualHeight: Float,
+  scrollOffsetY: Float
+) {
   val pts = stroke.points
   if (pts.isEmpty()) return
 
   val w = size.width
-  val h = size.height
-  val strokePx = (stroke.strokeWidthFraction * min(w, h)).coerceAtLeast(
+  val h = virtualHeight.coerceAtLeast(size.height)
+  val strokePx = (stroke.strokeWidthFraction * min(w, size.height)).coerceAtLeast(
     if (stroke.tool == AnnotationTool.HIGHLIGHTER) 12f else 2f
   )
   val color = Color(stroke.colorArgb.toInt()).copy(alpha = stroke.alpha)
   val cap = if (stroke.tool == AnnotationTool.HIGHLIGHTER) StrokeCap.Square else StrokeCap.Round
-  val blend = if (stroke.tool == AnnotationTool.HIGHLIGHTER) BlendMode.SrcOver else BlendMode.SrcOver
+  val blend = BlendMode.SrcOver
 
   if (pts.size == 1) {
     val p = pts[0]
+    val py = p.y * h - scrollOffsetY
+    if (py < -strokePx || py > size.height + strokePx) return
     drawCircle(
       color = color,
       radius = strokePx / 2f,
-      center = Offset(p.x * w, p.y * h),
+      center = Offset(p.x * w, py),
       blendMode = blend
     )
     return
@@ -217,20 +239,20 @@ private fun DrawScope.drawNormalizedStroke(stroke: DrawingStroke) {
 
   val path = Path().apply {
     val first = pts[0]
-    moveTo(first.x * w, first.y * h)
+    moveTo(first.x * w, first.y * h - scrollOffsetY)
     for (i in 1 until pts.size) {
       val prev = pts[i - 1]
       val curr = pts[i]
       val px = prev.x * w
-      val py = prev.y * h
+      val py = prev.y * h - scrollOffsetY
       val cx = curr.x * w
-      val cy = curr.y * h
+      val cy = curr.y * h - scrollOffsetY
       val midX = (px + cx) / 2f
       val midY = (py + cy) / 2f
       quadraticTo(px, py, midX, midY)
     }
     val last = pts.last()
-    lineTo(last.x * w, last.y * h)
+    lineTo(last.x * w, last.y * h - scrollOffsetY)
   }
 
   drawPath(
@@ -249,19 +271,26 @@ private fun findHitStrokeIds(
   strokes: List<DrawingStroke>,
   nx: Float,
   ny: Float,
-  threshold: Float
+  threshold: Float,
+  aspectY: Float = 1f
 ): Set<String> {
   val hits = mutableSetOf<String>()
+  val scaledNy = ny * aspectY
   for (stroke in strokes) {
     val pts = stroke.points
     if (pts.size == 1) {
-      if (hypot(nx - pts[0].x, ny - pts[0].y) <= threshold) {
+      if (hypot(nx - pts[0].x, scaledNy - pts[0].y * aspectY) <= threshold) {
         hits.add(stroke.id)
       }
       continue
     }
     for (i in 0 until pts.size - 1) {
-      if (pointToSegmentDistance(nx, ny, pts[i].x, pts[i].y, pts[i + 1].x, pts[i + 1].y) <= threshold) {
+      if (pointToSegmentDistance(
+          nx, scaledNy,
+          pts[i].x, pts[i].y * aspectY,
+          pts[i + 1].x, pts[i + 1].y * aspectY
+        ) <= threshold
+      ) {
         hits.add(stroke.id)
         break
       }

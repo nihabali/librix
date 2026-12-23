@@ -11,7 +11,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Rational
-import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -56,7 +55,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bedtime
@@ -81,7 +79,6 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.ScreenRotation
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.ZoomOutMap
@@ -94,6 +91,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -131,25 +129,20 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
-import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.Tracks
-import androidx.media3.common.VideoSize
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import com.example.core.FormatUtils
 import com.example.database.ListeningProgressEntity
 import com.example.domain.model.VideoAspectMode
-import com.example.network.NetworkModule
+import com.example.player.ExoVideoEngine
+import com.example.player.FallbackDecision
+import com.example.player.UnifiedTrackOption
+import com.example.player.VideoEngineListener
+import com.example.player.VideoEngineSelector
+import com.example.player.VideoEngineType
+import com.example.player.VideoMediaSpec
+import com.example.player.VideoPlaybackEngine
+import com.example.player.VideoSubtitleSource
+import com.example.player.VlcVideoEngine
 import com.example.repository.LibraryRepository
 import com.example.ui.components.AddTimestampBookmarkDialog
 import com.example.ui.components.ArchiveThumbnail
@@ -181,71 +174,6 @@ private fun readInitialBrightness(context: Context, activity: Activity?): Float 
   }.getOrDefault(0.5f)
 }
 
-private fun extractTrackOptions(
-  tracks: Tracks,
-  trackType: Int,
-  fallbackPrefix: String
-): Pair<List<VideoTrackOption>, String?> {
-  val options = mutableListOf<VideoTrackOption>()
-  var selectedId: String? = null
-  var counter = 0
-  tracks.groups.forEachIndexed { gIdx, group ->
-    if (group.type != trackType) return@forEachIndexed
-    val mediaGroup = group.mediaTrackGroup
-    for (tIdx in 0 until mediaGroup.length) {
-      counter++
-      val format = group.getTrackFormat(tIdx)
-      val id = "$trackType:$gIdx:$tIdx"
-      val langName = format.language
-        ?.takeIf { it.isNotBlank() && it != C.LANGUAGE_UNDETERMINED }
-        ?.let { code ->
-          Locale.forLanguageTag(code).getDisplayLanguage(Locale.getDefault())
-            .takeIf { it.isNotBlank() } ?: code.uppercase(Locale.US)
-        }
-      val baseLabel = format.label?.takeIf { it.isNotBlank() }
-        ?: langName
-        ?: "$fallbackPrefix $counter"
-      val details = buildList {
-        if (trackType == C.TRACK_TYPE_AUDIO && format.channelCount > 0) {
-          add(
-            when (format.channelCount) {
-              1 -> "Mono"
-              2 -> "Stereo"
-              6 -> "5.1"
-              8 -> "7.1"
-              else -> "${format.channelCount}ch"
-            }
-          )
-        }
-        if (trackType == C.TRACK_TYPE_TEXT && format.sampleMimeType != null) {
-          when {
-            format.sampleMimeType!!.contains("vtt", true) -> add("WebVTT")
-            format.sampleMimeType!!.contains("subrip", true) -> add("SRT")
-          }
-        }
-        if (format.bitrate > 0 && trackType == C.TRACK_TYPE_AUDIO) {
-          add("${format.bitrate / 1000} kbps")
-        }
-      }.joinToString(" • ").takeIf { it.isNotBlank() }
-
-      options.add(
-        VideoTrackOption(
-          id = id,
-          label = baseLabel,
-          subtitle = details,
-          trackGroup = mediaGroup,
-          trackIndex = tIdx
-        )
-      )
-      if (group.isTrackSelected(tIdx)) {
-        selectedId = id
-      }
-    }
-  }
-  return options to selectedId
-}
-
-@OptIn(UnstableApi::class)
 @Composable
 fun VideoPlayerScreen(
   identifier: String,
@@ -302,15 +230,7 @@ fun VideoPlayerScreen(
   val currentHoldBoost by rememberUpdatedState(holdSpeedBoost)
   val currentBaseSpeed by rememberUpdatedState(speed)
 
-  var resizeMode by remember {
-    mutableIntStateOf(
-      when (defaultAspectMode) {
-        VideoAspectMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-        VideoAspectMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-        VideoAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-      }
-    )
-  }
+  var aspectMode by remember { mutableStateOf(defaultAspectMode) }
   var isMuted by remember { mutableStateOf(false) }
   var isLooping by remember { mutableStateOf(false) }
   var audioOnlyMode by remember { mutableStateOf(false) }
@@ -356,6 +276,27 @@ fun VideoPlayerScreen(
   var scrubPositionMs by remember { mutableLongStateOf(0L) }
   var pendingSeekTargetMs by remember { mutableStateOf<Long?>(null) }
   var pendingSeekSetAtMs by remember { mutableLongStateOf(0L) }
+
+  // Engine selection, fallback, and error recovery state
+  val initialEngineType = remember(fileName, localFilePath) {
+    VideoEngineSelector.initialEngineFor(fileName)
+  }
+  var activeEngineType by remember(identifier, fileName, localFilePath) {
+    mutableStateOf(initialEngineType)
+  }
+  var triedVlcFallback by remember(identifier, fileName, localFilePath) {
+    mutableStateOf(initialEngineType == VideoEngineType.LIBVLC)
+  }
+  var engineGeneration by remember(identifier, fileName, localFilePath) { mutableIntStateOf(0) }
+  var resumePosForNextEngine by remember(identifier, fileName, localFilePath) {
+    mutableStateOf<Long?>(null)
+  }
+  var autoPlayNextEngine by remember { mutableStateOf(true) }
+  var playbackError by remember { mutableStateOf<String?>(null) }
+  var engineNoticeBanner by remember { mutableStateOf<String?>(null) }
+  var activeEngine by remember { mutableStateOf<VideoPlaybackEngine?>(null) }
+  var lastKnownPosMs by remember { mutableLongStateOf(0L) }
+  var lastKnownDurMs by remember { mutableLongStateOf(0L) }
 
   // Gesture HUD states
   var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -427,25 +368,77 @@ fun VideoPlayerScreen(
   val currentRememberLastBrightness by rememberUpdatedState(rememberLastBrightness)
   val currentOnBrightnessChanged by rememberUpdatedState(onBrightnessChanged)
 
-  val mediaUri = remember(identifier, fileName, localFilePath) {
+  val isLocalMedia = remember(localFilePath) {
     val local = localFilePath?.let { File(it) }
-    if (local != null && local.exists()) Uri.fromFile(local)
-    else Uri.parse(FormatUtils.downloadUrlFor(identifier, fileName))
+    local != null && local.exists()
   }
 
-  val player = remember {
-    val audioAttrs = AudioAttributes.Builder()
-      .setUsage(C.USAGE_MEDIA)
-      .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-      .build()
-    val okHttpDataSourceFactory = OkHttpDataSource.Factory(
-      okhttp3.Call.Factory { request -> NetworkModule.downloadOkHttpClient.newCall(request) }
+  val resolvedSource = remember(identifier, fileName, localFilePath, isLocalMedia) {
+    if (isLocalMedia) localFilePath!!
+    else FormatUtils.downloadUrlFor(identifier, fileName)
+  }
+
+  val mediaUri = remember(resolvedSource, isLocalMedia) {
+    if (isLocalMedia) Uri.fromFile(File(resolvedSource))
+    else Uri.parse(resolvedSource)
+  }
+
+  val subtitleSources = remember(identifier, subtitleFileNames) {
+    subtitleFileNames.mapIndexed { idx, subName ->
+      val mime = if (subName.endsWith(".vtt", ignoreCase = true)) {
+        MimeTypes.TEXT_VTT
+      } else {
+        MimeTypes.APPLICATION_SUBRIP
+      }
+      val displayName = subName.substringAfterLast('/').substringBeforeLast('.')
+      VideoSubtitleSource(
+        urlOrPath = FormatUtils.downloadUrlFor(identifier, subName),
+        isLocal = false,
+        label = displayName.ifBlank { "Subtitle ${idx + 1}" },
+        mimeType = mime
+      )
+    }
+  }
+
+  val currentEngineType by rememberUpdatedState(activeEngineType)
+  val currentTriedVlcFallback by rememberUpdatedState(triedVlcFallback)
+  val currentAudioOnlyMode by rememberUpdatedState(audioOnlyMode)
+
+  fun switchToEngine(
+    targetType: VideoEngineType,
+    resumeAtMs: Long,
+    autoPlay: Boolean,
+    notice: String? = null,
+    resetFallbackFlag: Boolean = false
+  ) {
+    lastKnownPosMs = resumeAtMs.coerceAtLeast(0L)
+    resumePosForNextEngine = lastKnownPosMs
+    autoPlayNextEngine = autoPlay
+    playbackError = null
+    playbackEnded = false
+    endedCountdown = null
+    isBuffering = true
+    if (resetFallbackFlag) {
+      triedVlcFallback = targetType == VideoEngineType.LIBVLC
+    } else if (targetType == VideoEngineType.LIBVLC) {
+      triedVlcFallback = true
+    }
+    if (notice != null) {
+      engineNoticeBanner = notice
+    }
+    activeEngineType = targetType
+    engineGeneration++
+  }
+
+  fun retryPlayback() {
+    val resumeAt = (activeEngine?.currentPositionMs ?: lastKnownPosMs).coerceAtLeast(0L)
+    switchToEngine(
+      targetType = initialEngineType,
+      resumeAtMs = resumeAt,
+      autoPlay = true,
+      notice = null,
+      resetFallbackFlag = true
     )
-    val dataSourceFactory = DefaultDataSource.Factory(context, okHttpDataSourceFactory)
-    ExoPlayer.Builder(context)
-      .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-      .setAudioAttributes(audioAttrs, /* handleAudioFocus = */ true)
-      .build()
   }
 
   fun commitSeek(targetMs: Long) {
@@ -453,23 +446,25 @@ fun VideoPlayerScreen(
     pendingSeekTargetMs = safeTarget
     pendingSeekSetAtMs = System.currentTimeMillis()
     positionMs = safeTarget
+    lastKnownPosMs = safeTarget
     if (playbackEnded) {
       playbackEnded = false
       endedCountdown = null
     }
-    player.seekTo(safeTarget)
+    activeEngine?.seekTo(safeTarget)
   }
 
   fun replayVideo() {
     playbackEnded = false
     endedCountdown = null
+    playbackError = null
     pendingSeekTargetMs = 0L
     pendingSeekSetAtMs = System.currentTimeMillis()
     positionMs = 0L
+    lastKnownPosMs = 0L
     onPauseBackgroundAudio()
-    player.seekTo(0L)
-    player.playWhenReady = true
-    player.play()
+    activeEngine?.seekTo(0L)
+    activeEngine?.play()
     controlsVisible = false
     interactionTick++
   }
@@ -484,24 +479,18 @@ fun VideoPlayerScreen(
 
   fun applySubtitleEnabled(enabled: Boolean, specificTrack: VideoTrackOption? = null) {
     subtitlesEnabled = enabled
-    val builder = player.trackSelectionParameters.buildUpon()
-      .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-      .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !enabled)
-    if (enabled && specificTrack?.trackGroup != null) {
-      builder.addOverride(TrackSelectionOverride(specificTrack.trackGroup, specificTrack.trackIndex))
+    if (enabled && specificTrack != null) {
       selectedSubtitleId = specificTrack.id
+      activeEngine?.selectSubtitleTrack(specificTrack)
+    } else {
+      activeEngine?.setSubtitlesEnabled(enabled)
     }
-    player.trackSelectionParameters = builder.build()
     interactionTick++
   }
 
   fun applyAudioTrack(track: VideoTrackOption) {
-    val group = track.trackGroup ?: return
-    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-      .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-      .addOverride(TrackSelectionOverride(group, track.trackIndex))
-      .build()
     selectedAudioId = track.id
+    activeEngine?.selectAudioTrack(track)
     interactionTick++
   }
 
@@ -546,17 +535,41 @@ fun VideoPlayerScreen(
   }
 
   fun cycleAspectRatio() {
-    resizeMode = when (resizeMode) {
-      AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-      AspectRatioFrameLayout.RESIZE_MODE_FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-      else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    val next = when (aspectMode) {
+      VideoAspectMode.FIT -> VideoAspectMode.FILL
+      VideoAspectMode.FILL -> VideoAspectMode.ZOOM
+      VideoAspectMode.ZOOM -> VideoAspectMode.FIT
     }
+    aspectMode = next
+    activeEngine?.setAspectMode(next)
     interactionTick++
   }
 
-  // Keep player listener in sync
-  DisposableEffect(player) {
-    val listener = object : Player.Listener {
+  // Create and manage the active VideoPlaybackEngine (ExoPlayer or libVLC)
+  LaunchedEffect(resolvedSource, isLocalMedia, activeEngineType, engineGeneration) {
+    val startPos = resumePosForNextEngine
+      ?: if (autoResume) {
+        libraryRepository.getListeningProgress(identifier, fileName)?.positionMs ?: 0L
+      } else 0L
+    resumePosForNextEngine = null
+    val spec = VideoMediaSpec(
+      urlOrPath = resolvedSource,
+      isLocal = isLocalMedia,
+      fileName = fileName,
+      subtitleSources = subtitleSources,
+      startPositionMs = startPos.coerceAtLeast(0L),
+      autoPlay = autoPlayNextEngine,
+      playbackSpeed = currentBaseSpeed,
+      isMuted = isMuted,
+      isLooping = isLooping,
+      subtitlesEnabled = subtitlesEnabled,
+      aspectMode = aspectMode
+    )
+
+    onPauseBackgroundAudio()
+    playbackError = null
+    isBuffering = true
+    val listener = object : VideoEngineListener {
       override fun onIsPlayingChanged(playing: Boolean) {
         isPlaying = playing
         if (playing && playbackEnded) {
@@ -565,77 +578,110 @@ fun VideoPlayerScreen(
         }
       }
 
-      override fun onPlaybackStateChanged(playbackState: Int) {
-        isBuffering = playbackState == Player.STATE_BUFFERING
-        val dur = player.duration
-        if (dur > 0L) durationMs = dur
-        if (playbackState == Player.STATE_ENDED) {
-          if (currentSleepOption == VideoSleepOption.EndOfVideo) {
-            sleepOption = VideoSleepOption.Off
-            sleepRemainingSeconds = null
-            playbackEnded = true
-            endedCountdown = null
-            controlsVisible = true
-          } else if (!currentLooping) {
-            playbackEnded = true
-            endedCountdown = 5
+      override fun onBufferingChanged(buffering: Boolean) {
+        isBuffering = buffering
+      }
+
+      override fun onEnded() {
+        if (currentSleepOption == VideoSleepOption.EndOfVideo) {
+          sleepOption = VideoSleepOption.Off
+          sleepRemainingSeconds = null
+          playbackEnded = true
+          endedCountdown = null
+          controlsVisible = true
+        } else if (!currentLooping) {
+          playbackEnded = true
+          endedCountdown = 5
+          controlsVisible = true
+        }
+      }
+
+      override fun onVideoSizeChanged(width: Int, height: Int) {
+        resolutionBadge = formatResolutionBadge(width, height)
+      }
+
+      override fun onTracksChanged(
+        videoTrackCount: Int,
+        audioTracksList: List<UnifiedTrackOption>,
+        subtitleTracksList: List<UnifiedTrackOption>,
+        selectedAudioIdVal: String?,
+        selectedSubtitleIdVal: String?
+      ) {
+        audioTracks = audioTracksList
+        subtitleTracks = subtitleTracksList
+        if (selectedAudioIdVal != null) selectedAudioId = selectedAudioIdVal
+        if (selectedSubtitleIdVal != null) selectedSubtitleId = selectedSubtitleIdVal
+      }
+
+      override fun onError(message: String) {
+        val currentPos = (activeEngine?.currentPositionMs ?: lastKnownPosMs).coerceAtLeast(0L)
+        val wasPlaying = activeEngine?.isPlaying == true || isPlaying
+        when (val decision = VideoEngineSelector.decideOnError(currentEngineType, currentTriedVlcFallback, message)) {
+          is FallbackDecision.FallbackToVlc -> {
+            switchToEngine(
+              targetType = VideoEngineType.LIBVLC,
+              resumeAtMs = currentPos,
+              autoPlay = wasPlaying,
+              notice = decision.reason
+            )
+          }
+          is FallbackDecision.ShowError -> {
+            isBuffering = false
+            isPlaying = false
+            playbackError = decision.message
             controlsVisible = true
           }
         }
       }
-
-      override fun onVideoSizeChanged(videoSize: VideoSize) {
-        resolutionBadge = formatResolutionBadge(videoSize.width, videoSize.height)
-      }
-
-      override fun onTracksChanged(tracks: Tracks) {
-        val (textOpts, textSelected) = extractTrackOptions(tracks, C.TRACK_TYPE_TEXT, "Subtitle")
-        subtitleTracks = textOpts
-        if (textSelected != null) selectedSubtitleId = textSelected
-        val (audOpts, audSelected) = extractTrackOptions(tracks, C.TRACK_TYPE_AUDIO, "Audio")
-        audioTracks = audOpts
-        if (audSelected != null) selectedAudioId = audSelected
-      }
     }
-    player.addListener(listener)
-    onDispose { player.removeListener(listener) }
+
+    val previous = activeEngine
+    val nextEngine = if (activeEngineType == VideoEngineType.LIBVLC) {
+      VlcVideoEngine(context, spec, listener)
+    } else {
+      ExoVideoEngine(context, spec, listener)
+    }
+    activeEngine = nextEngine
+    previous?.release()
   }
 
-  // Attach media and ALL subtitle configurations ONCE so toggling subtitles never re-buffers!
-  LaunchedEffect(mediaUri) {
-    val savedPos = if (positionMs > 0L) {
-      player.currentPosition.coerceAtLeast(positionMs)
-    } else if (autoResume) {
-      libraryRepository.getListeningProgress(identifier, fileName)?.positionMs ?: 0L
-    } else 0L
-
-    val subtitleConfigs = subtitleFileNames.mapIndexed { idx, subName ->
-      val mime = if (subName.endsWith(".vtt", ignoreCase = true)) MimeTypes.TEXT_VTT else MimeTypes.APPLICATION_SUBRIP
-      val displayName = subName.substringAfterLast('/').substringBeforeLast('.')
-      MediaItem.SubtitleConfiguration.Builder(Uri.parse(FormatUtils.downloadUrlFor(identifier, subName)))
-        .setMimeType(mime)
-        .setLabel(displayName.ifBlank { "Subtitle ${idx + 1}" })
-        .setLanguage("en")
-        .setSelectionFlags(if (idx == 0) C.SELECTION_FLAG_DEFAULT else 0)
-        .build()
+  // Detect ExoPlayer playing audio with no decodable video track (e.g., unsupported codec)
+  LaunchedEffect(activeEngine, isPlaying, audioOnlyMode, isBuffering, playbackError) {
+    val engine = activeEngine ?: return@LaunchedEffect
+    if (engine.engineType != VideoEngineType.EXOPLAYER) return@LaunchedEffect
+    if (currentTriedVlcFallback || currentAudioOnlyMode || playbackError != null) return@LaunchedEffect
+    if (isPlaying && !isBuffering && engine.isReadyWithAudioOnly && !engine.hasRenderableVideoTrack) {
+      delay(1400L)
+      if (activeEngine === engine &&
+        !currentTriedVlcFallback &&
+        !currentAudioOnlyMode &&
+        engine.isReadyWithAudioOnly &&
+        !engine.hasRenderableVideoTrack &&
+        engine.videoHeight == 0
+      ) {
+        val decision = VideoEngineSelector.decideOnNoVideoDecoded(
+          currentEngine = engine.engineType,
+          alreadyTriedFallback = currentTriedVlcFallback,
+          audioOnlyMode = currentAudioOnlyMode
+        )
+        if (decision is FallbackDecision.FallbackToVlc) {
+          switchToEngine(
+            targetType = VideoEngineType.LIBVLC,
+            resumeAtMs = engine.currentPositionMs.coerceAtLeast(lastKnownPosMs),
+            autoPlay = engine.isPlaying,
+            notice = decision.reason
+          )
+        }
+      }
     }
+  }
 
-    val item = MediaItem.Builder()
-      .setUri(mediaUri)
-      .setSubtitleConfigurations(subtitleConfigs)
-      .build()
-
-    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-      .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled)
-      .build()
-
-    onPauseBackgroundAudio()
-    player.setMediaItem(item, savedPos)
-    player.setPlaybackSpeed(speed)
-    player.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-    player.volume = if (isMuted) 0f else 1f
-    player.prepare()
-    player.playWhenReady = true
+  // Auto-dismiss transient engine switch banner
+  LaunchedEffect(engineNoticeBanner) {
+    if (engineNoticeBanner != null) {
+      delay(2800L)
+      engineNoticeBanner = null
+    }
   }
 
   // Playback ended 5s auto-replay countdown
@@ -663,7 +709,7 @@ fun VideoPlayerScreen(
           remaining--
           sleepRemainingSeconds = remaining
         }
-        player.pause()
+        activeEngine?.pause()
         sleepOption = VideoSleepOption.Off
         sleepRemainingSeconds = null
         controlsVisible = true
@@ -673,12 +719,19 @@ fun VideoPlayerScreen(
   }
 
   // Poll playback position smoothly without rubber-banding during seeks
-  LaunchedEffect(player) {
+  LaunchedEffect(activeEngine) {
+    val engine = activeEngine ?: return@LaunchedEffect
     while (true) {
-      val actualPos = player.currentPosition.coerceAtLeast(0L)
-      bufferedMs = player.bufferedPosition.coerceAtLeast(actualPos)
-      val dur = player.duration
-      if (dur > 0L) durationMs = dur
+      val actualPos = engine.currentPositionMs.coerceAtLeast(0L)
+      bufferedMs = engine.bufferedPositionMs.coerceAtLeast(actualPos)
+      val dur = engine.durationMs
+      if (dur > 0L) {
+        durationMs = dur
+        lastKnownDurMs = dur
+      }
+      if (actualPos > 0L) {
+        lastKnownPosMs = actualPos
+      }
 
       if (!currentIsScrubbing) {
         val pending = pendingSeekTargetMs
@@ -702,9 +755,9 @@ fun VideoPlayerScreen(
     showSleepSheet || showMoreSheet || showAddBookmarkDialog || showBookmarksSheet
 
   // Auto-hide controls after 4 seconds of inactivity while playing
-  LaunchedEffect(controlsVisible, isPlaying, isScrubbing, dragMode, interactionTick, anySheetOpen, isLocked, playbackEnded) {
+  LaunchedEffect(controlsVisible, isPlaying, isScrubbing, dragMode, interactionTick, anySheetOpen, isLocked, playbackEnded, playbackError) {
     if (controlsVisible && isPlaying && !isScrubbing && dragMode == DragGestureMode.NONE &&
-      !anySheetOpen && !isLocked && !playbackEnded
+      !anySheetOpen && !isLocked && !playbackEnded && playbackError == null
     ) {
       delay(4000L)
       controlsVisible = false
@@ -783,8 +836,8 @@ fun VideoPlayerScreen(
   // Persist progress & restore window settings on exit
   DisposableEffect(Unit) {
     onDispose {
-      val pos = player.currentPosition.coerceAtLeast(0L)
-      val dur = player.duration.coerceAtLeast(0L)
+      val pos = (activeEngine?.currentPositionMs ?: lastKnownPosMs).coerceAtLeast(0L)
+      val dur = (activeEngine?.durationMs?.takeIf { it > 0L } ?: lastKnownDurMs).coerceAtLeast(0L)
       scope.launch {
         libraryRepository.saveListeningProgress(
           ListeningProgressEntity(
@@ -807,15 +860,12 @@ fun VideoPlayerScreen(
           .show(WindowInsetsCompat.Type.systemBars())
       }
       activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-      player.release()
+      activeEngine?.release()
+      activeEngine = null
     }
   }
 
-  val aspectLabel = when (resizeMode) {
-    AspectRatioFrameLayout.RESIZE_MODE_FILL -> "Fill"
-    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> "Zoom"
-    else -> "Fit"
-  }
+  val aspectLabel = aspectMode.label
   val sleepSummary = when (val opt = sleepOption) {
     VideoSleepOption.Off -> "Off"
     VideoSleepOption.EndOfVideo -> "End of video"
@@ -865,7 +915,7 @@ fun VideoPlayerScreen(
                 holdBoostJob?.cancel()
                 if (isHoldBoosting) {
                   isHoldBoosting = false
-                  player.setPlaybackSpeed(currentBaseSpeed.coerceIn(0.5f, 3.0f))
+                  activeEngine?.setPlaybackSpeed(currentBaseSpeed.coerceIn(0.5f, 3.0f))
                 }
                 val newScale = (targetZoomScale * zoomChange).coerceIn(1f, 2.5f)
                 val maxX = (currentContainerSize.width * (newScale - 1f)) / 2f
@@ -895,7 +945,7 @@ fun VideoPlayerScreen(
                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 suppressTapFromBoost = true
                 isHoldBoosting = true
-                player.setPlaybackSpeed(currentHoldBoost.coerceIn(1.5f, 3.0f))
+                activeEngine?.setPlaybackSpeed(currentHoldBoost.coerceIn(1.5f, 3.0f))
               }
             }
             holdBoostJob = job
@@ -906,19 +956,20 @@ fun VideoPlayerScreen(
               if (holdBoostJob === job) holdBoostJob = null
               if (isHoldBoosting) {
                 isHoldBoosting = false
-                player.setPlaybackSpeed(currentBaseSpeed.coerceIn(0.5f, 3.0f))
+                activeEngine?.setPlaybackSpeed(currentBaseSpeed.coerceIn(0.5f, 3.0f))
               }
             }
           },
           onTap = {
             if (suppressTapFromBoost || isHoldBoosting) {
               suppressTapFromBoost = false
-            } else if (!playbackEnded) {
+            } else if (!playbackEnded && playbackError == null) {
               controlsVisible = !controlsVisible
               interactionTick++
             }
           },
           onDoubleTap = { offset ->
+            if (playbackError != null) return@detectTapGestures
             if (currentIsLocked) {
               controlsVisible = true
               interactionTick++
@@ -928,9 +979,10 @@ fun VideoPlayerScreen(
             val ratio = offset.x / w
             val skipSec = currentSeekSkipSeconds
             val skipMs = skipSec * 1000L
+            val eng = activeEngine
             when {
               ratio < 0.35f -> {
-                val basePos = if (doubleTapAccumSec < 0) currentPositionMs else player.currentPosition.coerceAtLeast(0L)
+                val basePos = if (doubleTapAccumSec < 0) currentPositionMs else (eng?.currentPositionMs ?: currentPositionMs).coerceAtLeast(0L)
                 val target = (basePos - skipMs).coerceAtLeast(0L)
                 commitSeek(target)
                 doubleTapAccumSec = if (doubleTapAccumSec < 0) doubleTapAccumSec - skipSec else -skipSec
@@ -938,8 +990,8 @@ fun VideoPlayerScreen(
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               }
               ratio > 0.65f -> {
-                val maxDur = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-                val basePos = if (doubleTapAccumSec > 0) currentPositionMs else player.currentPosition.coerceAtLeast(0L)
+                val maxDur = eng?.durationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+                val basePos = if (doubleTapAccumSec > 0) currentPositionMs else (eng?.currentPositionMs ?: currentPositionMs).coerceAtLeast(0L)
                 val target = (basePos + skipMs).coerceAtMost(maxDur)
                 commitSeek(target)
                 doubleTapAccumSec = if (doubleTapAccumSec > 0) doubleTapAccumSec + skipSec else skipSec
@@ -948,7 +1000,7 @@ fun VideoPlayerScreen(
               }
               targetZoomScale > 1.05f -> resetZoom()
               else -> {
-                if (player.isPlaying) player.pause() else player.play()
+                if (eng?.isPlaying == true) eng.pause() else eng?.play()
                 controlsVisible = true
                 interactionTick++
               }
@@ -979,7 +1031,7 @@ fun VideoPlayerScreen(
             accumY = 0f
             hitBoundaryHaptic = false
             crossedExitThreshold = false
-            initialSeekPos = player.currentPosition.coerceAtLeast(0L)
+            initialSeekPos = (activeEngine?.currentPositionMs ?: currentPositionMs).coerceAtLeast(0L)
             currentBrightness = readInitialBrightness(context, activity)
             brightnessLevel = currentBrightness
             currentVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume.toFloat()
@@ -1026,7 +1078,7 @@ fun VideoPlayerScreen(
               holdBoostJob?.cancel()
               if (isHoldBoosting) {
                 isHoldBoosting = false
-                player.setPlaybackSpeed(currentBaseSpeed.coerceIn(0.5f, 3.0f))
+                activeEngine?.setPlaybackSpeed(currentBaseSpeed.coerceIn(0.5f, 3.0f))
               }
               val isCenterOrTop = (startX in (w * 0.30f)..(w * 0.70f)) || startY < h * 0.22f
               lockedAxis = when {
@@ -1074,7 +1126,7 @@ fun VideoPlayerScreen(
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
                 if (targetStep > 0 && isMuted) {
                   isMuted = false
-                  player.volume = 1f
+                  activeEngine?.setMuted(false)
                 }
               }
               DragGestureMode.SEEK -> {
@@ -1108,30 +1160,24 @@ fun VideoPlayerScreen(
         .fillMaxSize()
         .clipToBounds()
     ) {
-      AndroidView(
-        factory = { ctx ->
-          PlayerView(ctx).apply {
-            this.player = player
-            this.resizeMode = resizeMode
-            useController = false
-            layoutParams = ViewGroup.LayoutParams(
-              ViewGroup.LayoutParams.MATCH_PARENT,
-              ViewGroup.LayoutParams.MATCH_PARENT
-            )
-          }
-        },
-        update = { view ->
-          view.resizeMode = resizeMode
-        },
-        modifier = Modifier
-          .fillMaxSize()
-          .graphicsLayer {
-            scaleX = animatedZoomScale
-            scaleY = animatedZoomScale
-            translationX = animatedZoomOffsetX
-            translationY = animatedZoomOffsetY
-          }
-      )
+      val engine = activeEngine
+      if (engine != null) {
+        key(engine) {
+          AndroidView(
+            factory = { ctx -> engine.createVideoView(ctx) },
+            update = { engine.setAspectMode(aspectMode) },
+            onRelease = { engine.detachVideoView() },
+            modifier = Modifier
+              .fillMaxSize()
+              .graphicsLayer {
+                scaleX = animatedZoomScale
+                scaleY = animatedZoomScale
+                translationX = animatedZoomOffsetX
+                translationY = animatedZoomOffsetY
+              }
+          )
+        }
+      }
     }
 
     // Audio-Only mode overlay (keeps audio playing without video distraction)
@@ -1199,7 +1245,7 @@ fun VideoPlayerScreen(
     }
 
     // Always-visible subtle buffering spinner when controls are hidden
-    if (isBuffering && !controlsVisible && !playbackEnded) {
+    if (isBuffering && !controlsVisible && !playbackEnded && playbackError == null) {
       CircularProgressIndicator(
         color = Color.White,
         strokeWidth = 3.dp,
@@ -1306,8 +1352,7 @@ fun VideoPlayerScreen(
       Surface(
         color = Color.Black.copy(alpha = 0.76f),
         shape = CircleShape,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f)),
-        shadowElevation = 8.dp
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
@@ -1351,8 +1396,8 @@ fun VideoPlayerScreen(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(6.dp),
           modifier = Modifier
-            .height(40.dp)
-            .padding(horizontal = 14.dp)
+            .height(48.dp)
+            .padding(horizontal = 16.dp)
         ) {
           Icon(Icons.Default.ZoomOutMap, contentDescription = "Reset zoom", tint = Color.White, modifier = Modifier.size(16.dp))
           Text(
@@ -1388,7 +1433,9 @@ fun VideoPlayerScreen(
       ) {
         Row(
           verticalAlignment = Alignment.CenterVertically,
-          modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+          modifier = Modifier
+            .height(48.dp)
+            .padding(horizontal = 16.dp)
         ) {
           Icon(Icons.Default.Lock, contentDescription = "Unlock controls", tint = Color.White, modifier = Modifier.size(20.dp))
           Spacer(Modifier.width(8.dp))
@@ -1397,9 +1444,54 @@ fun VideoPlayerScreen(
       }
     }
 
+    // Transient pill shown when automatically switching to VLC engine
+    AnimatedVisibility(
+      visible = engineNoticeBanner != null && playbackError == null,
+      enter = hudEnter,
+      exit = hudExit,
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .statusBarsPadding()
+        .padding(top = 66.dp)
+    ) {
+      Surface(
+        color = Color.Black.copy(alpha = 0.80f),
+        shape = CircleShape,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+      ) {
+        Text(
+          text = engineNoticeBanner.orEmpty(),
+          color = Color.White,
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Medium,
+          modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+        )
+      }
+    }
+
+    // Playback Error overlay (never leave a silent black screen!)
+    AnimatedVisibility(
+      visible = playbackError != null,
+      enter = fadeIn(tween(200)),
+      exit = fadeOut(tween(180))
+    ) {
+      val engineSummary = if (triedVlcFallback && initialEngineType == VideoEngineType.EXOPLAYER) {
+        "Tried: ExoPlayer & VLC"
+      } else {
+        "Engine: ${activeEngineType.displayName}"
+      }
+      VideoPlaybackErrorOverlay(
+        errorMessage = playbackError.orEmpty(),
+        engineSummary = engineSummary,
+        onRetry = { retryPlayback() },
+        onOpenExternal = { openExternalVideo() },
+        onClose = onBack
+      )
+    }
+
     // Playback Ended overlay with 5s replay countdown and Cancel/Close/Replay
     AnimatedVisibility(
-      visible = playbackEnded,
+      visible = playbackEnded && playbackError == null,
       enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.96f),
       exit = fadeOut(tween(180))
     ) {
@@ -1414,7 +1506,7 @@ fun VideoPlayerScreen(
 
     // Sleek cinematic controls overlay
     AnimatedVisibility(
-      visible = !isLocked && controlsVisible && !playbackEnded,
+      visible = !isLocked && controlsVisible && !playbackEnded && playbackError == null,
       enter = fadeIn(tween(180)),
       exit = fadeOut(tween(220)),
       modifier = Modifier.fillMaxSize()
@@ -1431,12 +1523,12 @@ fun VideoPlayerScreen(
               )
             )
             .then(if (fullscreen) Modifier else Modifier.statusBarsPadding())
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp)
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
           ) {
             FrostedTopIconButton(
               icon = Icons.AutoMirrored.Filled.ArrowBack,
@@ -1493,6 +1585,31 @@ fun VideoPlayerScreen(
                     )
                   }
                 }
+                Surface(
+                  color = if (activeEngineType == VideoEngineType.LIBVLC) {
+                    Color(0xFFFF8800).copy(alpha = 0.28f)
+                  } else {
+                    Color.White.copy(alpha = 0.14f)
+                  },
+                  shape = RoundedCornerShape(4.dp),
+                  border = BorderStroke(
+                    0.5.dp,
+                    if (activeEngineType == VideoEngineType.LIBVLC) {
+                      Color(0xFFFFB74D).copy(alpha = 0.45f)
+                    } else {
+                      Color.White.copy(alpha = 0.20f)
+                    }
+                  )
+                ) {
+                  Text(
+                    text = activeEngineType.badge,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                  )
+                }
                 if (sleepRemainingSeconds != null && sleepRemainingSeconds!! > 0) {
                   Surface(
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
@@ -1523,17 +1640,6 @@ fun VideoPlayerScreen(
                 modifier = Modifier.testTag("video_pip_btn")
               )
             }
-            FrostedTopIconButton(
-              icon = Icons.AutoMirrored.Filled.OpenInNew,
-              contentDescription = "Open in another app",
-              onClick = { openExternalVideo() },
-              modifier = Modifier.testTag("video_open_external_btn")
-            )
-            FrostedTopIconButton(
-              icon = Icons.Default.Share,
-              contentDescription = "Share video",
-              onClick = { shareVideo() }
-            )
             FrostedTopIconButton(
               icon = Icons.Default.ScreenRotation,
               contentDescription = "Rotate screen",
@@ -1611,18 +1717,18 @@ fun VideoPlayerScreen(
 
           Surface(
             onClick = {
-              if (player.isPlaying) {
-                player.pause()
+              val eng = activeEngine
+              if (eng?.isPlaying == true) {
+                eng.pause()
               } else {
                 onPauseBackgroundAudio()
-                player.play()
+                eng?.play()
               }
               interactionTick++
             },
             color = Color.Black.copy(alpha = 0.56f),
             shape = RoundedCornerShape(playCorner),
             border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.24f)),
-            shadowElevation = 8.dp,
             modifier = Modifier
               .size(72.dp)
               .testTag("video_play_pause_btn")
@@ -1648,7 +1754,7 @@ fun VideoPlayerScreen(
 
           Surface(
             onClick = {
-              val maxDur = player.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+              val maxDur = activeEngine?.durationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
               commitSeek((positionMs + skipMs).coerceAtMost(maxDur))
               haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
               interactionTick++
@@ -1750,12 +1856,12 @@ fun VideoPlayerScreen(
               fontWeight = FontWeight.Medium,
               maxLines = 1,
               modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .clickable {
                   showRemainingTime = !showRemainingTime
                   interactionTick++
                 }
-                .padding(horizontal = 4.dp, vertical = 4.dp)
+                .padding(horizontal = 6.dp, vertical = 8.dp)
             )
           }
 
@@ -1769,8 +1875,9 @@ fun VideoPlayerScreen(
           ) {
             Row(
               modifier = Modifier
+                .clip(RoundedCornerShape(99.dp))
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 4.dp),
               horizontalArrangement = Arrangement.spacedBy(2.dp),
               verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1797,7 +1904,7 @@ fun VideoPlayerScreen(
                 contentDescription = if (isMuted) "Unmute" else "Mute",
                 onClick = {
                   isMuted = !isMuted
-                  player.volume = if (isMuted) 0f else 1f
+                  activeEngine?.setMuted(isMuted)
                   interactionTick++
                 }
               )
@@ -1808,7 +1915,7 @@ fun VideoPlayerScreen(
                 contentDescription = if (isLooping) "Disable loop" else "Enable loop",
                 onClick = {
                   isLooping = !isLooping
-                  player.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                  activeEngine?.setLooping(isLooping)
                   interactionTick++
                 }
               )
@@ -1862,7 +1969,7 @@ fun VideoPlayerScreen(
         holdSpeedBoost = holdSpeedBoost,
         onSelectSpeed = { spd ->
           speed = spd
-          player.setPlaybackSpeed(spd)
+          activeEngine?.setPlaybackSpeed(spd)
         },
         onSelectHoldBoost = onHoldSpeedBoostChange,
         onDismiss = { showSpeedDialog = false }
