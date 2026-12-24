@@ -142,6 +142,10 @@ data class DownloadTaskEntity(
   val state: String, // DownloadState.id
   val errorMessage: String? = null,
   val workRequestId: String? = null,
+  val etag: String? = null,
+  val lastModified: String? = null,
+  val expectedMd5: String? = null,
+  val expectedSha1: String? = null,
   val createdAt: Long = System.currentTimeMillis(),
   val updatedAt: Long = System.currentTimeMillis()
 )

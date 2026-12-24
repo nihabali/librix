@@ -21,8 +21,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
@@ -36,6 +36,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.FormatUtils
@@ -69,13 +71,17 @@ import com.example.ui.viewmodel.LibraryViewModel
 @Composable
 fun LibraryScreen(
   viewModel: LibraryViewModel,
+  isSignedIn: Boolean = false,
   onOpenItem: (String) -> Unit,
   onOpenCollection: (Long) -> Unit,
   onOpenDownloads: () -> Unit,
-  onOpenBackup: () -> Unit,
+  onOpenUpload: () -> Unit,
+  onOpenAccount: () -> Unit = {},
   onOpenSettings: () -> Unit,
   onOpenDownloadedTask: (DownloadTaskEntity) -> Unit,
   onResumeReading: (identifier: String, title: String, fileName: String, format: String, thumb: String) -> Unit,
+  bottomContentPadding: Dp = 108.dp,
+  fabBottomPadding: Dp = 92.dp,
   modifier: Modifier = Modifier
 ) {
   val collections by viewModel.collections.collectAsStateWithLifecycle()
@@ -89,6 +95,7 @@ fun LibraryScreen(
 
   var selectedTab by remember { mutableIntStateOf(0) }
   var showCreateCollection by remember { mutableStateOf(false) }
+  var showSignInPrompt by remember { mutableStateOf(false) }
 
   val tabs = listOf("Collections", "Downloads", "Favorites", "Bookmarks", "History")
 
@@ -97,13 +104,26 @@ fun LibraryScreen(
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
     topBar = {
       TopAppBar(
-        title = { Text("Personal Library") },
+        title = { Text("Personal Library", maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         actions = {
           IconButton(onClick = onOpenDownloads, modifier = Modifier.testTag("lib_downloads_btn")) {
             Icon(Icons.Default.Download, contentDescription = "Download Manager")
           }
-          IconButton(onClick = onOpenBackup, modifier = Modifier.testTag("lib_backup_btn")) {
-            Icon(Icons.Default.Backup, contentDescription = "Backup and Restore")
+          IconButton(
+            onClick = {
+              if (isSignedIn) onOpenUpload() else showSignInPrompt = true
+            },
+            modifier = Modifier.testTag("lib_upload_btn")
+          ) {
+            Icon(
+              imageVector = Icons.Default.CloudUpload,
+              contentDescription = "Upload to Archive.org",
+              tint = if (isSignedIn) {
+                MaterialTheme.colorScheme.onSurface
+              } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              }
+            )
           }
           IconButton(onClick = onOpenSettings, modifier = Modifier.testTag("lib_settings_btn")) {
             Icon(Icons.Default.Settings, contentDescription = "Settings")
@@ -115,13 +135,41 @@ fun LibraryScreen(
       if (selectedTab == 0) {
         FloatingActionButton(
           onClick = { showCreateCollection = true },
-          modifier = Modifier.testTag("create_collection_fab")
+          elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp),
+          modifier = Modifier
+            .padding(bottom = fabBottomPadding)
+            .testTag("create_collection_fab")
         ) {
           Icon(Icons.Default.Add, contentDescription = "Create Collection")
         }
       }
     }
   ) { innerPadding ->
+    if (showSignInPrompt) {
+      AlertDialog(
+        onDismissRequest = { showSignInPrompt = false },
+        icon = { Icon(Icons.Default.CloudUpload, contentDescription = null) },
+        title = { Text("Sign in required") },
+        text = { Text("Sign in to upload files to Internet Archive.") },
+        confirmButton = {
+          Button(
+            onClick = {
+              showSignInPrompt = false
+              onOpenAccount()
+            },
+            modifier = Modifier.testTag("lib_upload_signin_btn")
+          ) {
+            Text("Sign In")
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { showSignInPrompt = false }) {
+            Text("Cancel")
+          }
+        }
+      )
+    }
+
     Column(
       modifier = Modifier
         .fillMaxSize()
@@ -132,7 +180,7 @@ fun LibraryScreen(
           Tab(
             selected = selectedTab == idx,
             onClick = { selectedTab = idx },
-            text = { Text(title) }
+            text = { Text(title, maxLines = 1, softWrap = false) }
           )
         }
       }
@@ -145,14 +193,15 @@ fun LibraryScreen(
               title = "No local collections yet",
               subtitle = "Create personal shelves like My Books, Research, or Music.",
               actionLabel = "Create Collection",
-              onAction = { showCreateCollection = true }
+              onAction = { showCreateCollection = true },
+              modifier = Modifier.padding(bottom = bottomContentPadding)
             )
           } else {
             LazyColumn(
-              contentPadding = PaddingValues(16.dp),
+              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
               verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              items(collections, key = { it.id }) { col ->
+              items(collections, key = { it.id }, contentType = { "collection_card" }) { col ->
                 Card(
                   onClick = { onOpenCollection(col.id) },
                   shape = RoundedCornerShape(14.dp),
@@ -200,8 +249,15 @@ fun LibraryScreen(
         }
 
         1 -> {
+          var selectedDlCategory by remember { mutableStateOf(com.example.domain.model.DownloadCategory.ALL) }
+          val filteredDl = remember(completedDownloads, selectedDlCategory) {
+            if (selectedDlCategory == com.example.domain.model.DownloadCategory.ALL) completedDownloads
+            else completedDownloads.filter {
+              com.example.domain.model.DownloadCategory.classify(it.fileName, it.format) == selectedDlCategory
+            }
+          }
           LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
           ) {
             item {
@@ -217,27 +273,50 @@ fun LibraryScreen(
                   horizontalArrangement = Arrangement.SpaceBetween,
                   verticalAlignment = Alignment.CenterVertically
                 ) {
-                  Column {
-                    Text("Download Queue & Manager", style = MaterialTheme.typography.titleMedium)
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text("Download Queue & Manager", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                       "${activeDownloads.size} active • ${completedDownloads.size} offline files",
-                      style = MaterialTheme.typography.bodySmall
+                      style = MaterialTheme.typography.bodySmall,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis
                     )
                   }
                   Icon(Icons.Default.Download, contentDescription = null)
                 }
               }
             }
-            if (completedDownloads.isEmpty()) {
+            if (completedDownloads.isNotEmpty()) {
+              item {
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  items(
+                    items = com.example.domain.model.DownloadCategory.entries,
+                    key = { it.name },
+                    contentType = { "category_chip" }
+                  ) { cat ->
+                    val count = if (cat == com.example.domain.model.DownloadCategory.ALL) completedDownloads.size
+                    else completedDownloads.count { com.example.domain.model.DownloadCategory.classify(it.fileName, it.format) == cat }
+                    if (cat == com.example.domain.model.DownloadCategory.ALL || count > 0) {
+                      androidx.compose.material3.FilterChip(
+                        selected = selectedDlCategory == cat,
+                        onClick = { selectedDlCategory = cat },
+                        label = { Text("${cat.label} ($count)", maxLines = 1, softWrap = false) }
+                      )
+                    }
+                  }
+                }
+              }
+            }
+            if (filteredDl.isEmpty()) {
               item {
                 EmptyStateView(
                   icon = Icons.Default.Download,
                   title = "No offline files yet",
-                  subtitle = "Downloaded books, audio, video, and software are stored locally for offline access."
+                  subtitle = "Downloaded books, images, videos, audio, ZIP archives, and APKs appear organized here."
                 )
               }
             } else {
-              items(completedDownloads, key = { it.id }) { task ->
+              items(filteredDl, key = { it.id }, contentType = { "download_task_card" }) { task ->
                 DownloadTaskCard(
                   task = task,
                   onPause = {},
@@ -245,7 +324,9 @@ fun LibraryScreen(
                   onRetry = {},
                   onCancel = {},
                   onDelete = { viewModel.deleteDownload(task.id) },
-                  onOpen = { onOpenDownloadedTask(task) }
+                  onOpen = { onOpenDownloadedTask(task) },
+                  onOpenExternal = { viewModel.openDownloadExternally(task) },
+                  onShareFile = { viewModel.shareDownloadFile(task) }
                 )
               }
             }
@@ -257,14 +338,15 @@ fun LibraryScreen(
             EmptyStateView(
               icon = Icons.Default.Favorite,
               title = "No favorites saved",
-              subtitle = "Tap the heart button on any Internet Archive item to save it locally."
+              subtitle = "Tap the heart button on any Internet Archive item to save it locally.",
+              modifier = Modifier.padding(bottom = bottomContentPadding)
             )
           } else {
             LazyColumn(
-              contentPadding = PaddingValues(16.dp),
+              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
               verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              items(favorites, key = { it.identifier }) { fav ->
+              items(favorites, key = { it.identifier }, contentType = { "favorite_card" }) { fav ->
                 Card(
                   onClick = { onOpenItem(fav.identifier) },
                   shape = RoundedCornerShape(12.dp),
@@ -304,14 +386,15 @@ fun LibraryScreen(
             EmptyStateView(
               icon = Icons.Default.Bookmark,
               title = "No bookmarks yet",
-              subtitle = "Bookmark pages or chapters while reading PDF or EPUB books."
+              subtitle = "Bookmark pages or chapters while reading PDF or EPUB books.",
+              modifier = Modifier.padding(bottom = bottomContentPadding)
             )
           } else {
             LazyColumn(
-              contentPadding = PaddingValues(16.dp),
+              contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
               verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              items(bookmarks, key = { it.id }) { bm ->
+              items(bookmarks, key = { it.id }, contentType = { "bookmark_card" }) { bm ->
                 Card(
                   onClick = {
                     val fmt = if (bm.fileName.endsWith(".epub", true)) "EPUB" else "PDF"
@@ -343,12 +426,12 @@ fun LibraryScreen(
 
         4 -> {
           LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)
           ) {
             if (readingHistory.isNotEmpty()) {
               item { Text("Reading Progress", style = MaterialTheme.typography.titleMedium) }
-              items(readingHistory, key = { "read_${it.identifier}_${it.fileName}" }) { r ->
+              items(readingHistory, key = { "read_${it.identifier}_${it.fileName}" }, contentType = { "reading_progress_card" }) { r ->
                 Card(
                   onClick = { onResumeReading(r.identifier, r.itemTitle, r.fileName, r.format, r.thumbnailUrl) },
                   colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
@@ -374,7 +457,7 @@ fun LibraryScreen(
 
             if (listeningHistory.isNotEmpty()) {
               item { Text("Listening & Watching History", style = MaterialTheme.typography.titleMedium) }
-              items(listeningHistory, key = { "listen_${it.identifier}_${it.fileName}" }) { l ->
+              items(listeningHistory, key = { "listen_${it.identifier}_${it.fileName}" }, contentType = { "listening_progress_card" }) { l ->
                 Card(
                   onClick = { onOpenItem(l.identifier) },
                   colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
@@ -409,7 +492,7 @@ fun LibraryScreen(
                   TextButton(onClick = { viewModel.clearViewedHistory() }) { Text("Clear") }
                 }
               }
-              items(recentlyViewed, key = { "view_${it.identifier}" }) { v ->
+              items(recentlyViewed, key = { "view_${it.identifier}" }, contentType = { "viewed_row" }) { v ->
                 Row(
                   modifier = Modifier
                     .fillMaxWidth()
@@ -484,6 +567,7 @@ fun CollectionDetailScreen(
   viewModel: LibraryViewModel,
   onBack: () -> Unit,
   onOpenItem: (String) -> Unit,
+  bottomContentPadding: Dp = 16.dp,
   modifier: Modifier = Modifier
 ) {
   val collection by viewModel.observeCollection(collectionId).collectAsStateWithLifecycle(initialValue = null)
@@ -515,14 +599,16 @@ fun CollectionDetailScreen(
         icon = Icons.Default.CollectionsBookmark,
         title = "Collection is empty",
         subtitle = "Open any Internet Archive item and tap Add to Collection.",
-        modifier = Modifier.padding(innerPadding)
+        modifier = Modifier
+          .padding(innerPadding)
+          .padding(bottom = bottomContentPadding)
       )
     } else {
       LazyColumn(
         modifier = Modifier
           .fillMaxSize()
           .padding(innerPadding),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp)
       ) {
         collection?.description?.takeIf { it.isNotBlank() }?.let { desc ->
@@ -534,7 +620,11 @@ fun CollectionDetailScreen(
             )
           }
         }
-        items(items.size, key = { items[it].identifier }) { index ->
+        items(
+          count = items.size,
+          key = { items[it].identifier },
+          contentType = { "collection_item_card" }
+        ) { index ->
           val item = items[index]
           Card(
             onClick = { onOpenItem(item.identifier) },

@@ -1,10 +1,19 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import com.example.ui.components.safelyDestroyWebView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -58,6 +67,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,6 +83,7 @@ import com.example.ui.viewmodel.WaybackViewModel
 fun WaybackScreen(
   viewModel: WaybackViewModel,
   onOpenArchivedUrl: (archivedUrl: String, title: String) -> Unit,
+  bottomContentPadding: Dp = 108.dp,
   modifier: Modifier = Modifier
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -144,20 +155,22 @@ fun WaybackScreen(
           EmptyStateView(
             icon = Icons.Default.History,
             title = "Explore Web History",
-            subtitle = "Search any website URL to inspect closest available Wayback captures, historical CDX snapshots by year, and open archived pages."
+            subtitle = "Search any website URL to inspect closest available Wayback captures, historical CDX snapshots by year, and open archived pages.",
+            modifier = Modifier.padding(bottom = bottomContentPadding)
           )
         }
         uiState.availability?.available != true && uiState.snapshots.isEmpty() -> {
           EmptyStateView(
             icon = Icons.Default.Public,
             title = "No captures found",
-            subtitle = "The Wayback Machine has no archived snapshots recorded for ${uiState.normalizedUrl ?: uiState.urlInput}."
+            subtitle = "The Wayback Machine has no archived snapshots recorded for ${uiState.normalizedUrl ?: uiState.urlInput}.",
+            modifier = Modifier.padding(bottom = bottomContentPadding)
           )
         }
         else -> {
           LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = bottomContentPadding),
             verticalArrangement = Arrangement.spacedBy(12.dp)
           ) {
             uiState.availability?.takeIf { it.available && it.archivedUrl != null }?.let { avail ->
@@ -188,7 +201,9 @@ fun WaybackScreen(
                     Spacer(Modifier.height(10.dp))
                     Button(
                       onClick = {
-                        onOpenArchivedUrl(avail.archivedUrl!!, avail.originalUrl)
+                        avail.archivedUrl?.let { url ->
+                          onOpenArchivedUrl(url, avail.originalUrl)
+                        }
                       }
                     ) {
                       Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -208,7 +223,11 @@ fun WaybackScreen(
                     style = MaterialTheme.typography.titleMedium
                   )
                   LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(uiState.availableYears) { yr ->
+                    items(
+                      items = uiState.availableYears,
+                      key = { it },
+                      contentType = { "year_chip" }
+                    ) { yr ->
                       FilterChip(
                         selected = uiState.selectedYear == yr,
                         onClick = { viewModel.selectYear(yr) },
@@ -246,7 +265,11 @@ fun WaybackScreen(
                 }
               }
             } else {
-              items(uiState.filteredSnapshots, key = { "${it.timestamp}_${it.digest}" }) { snap ->
+              items(
+                items = uiState.filteredSnapshots,
+                key = { "${it.timestamp}_${it.digest}" },
+                contentType = { "snapshot_card" }
+              ) { snap ->
                 Card(
                   colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                   shape = RoundedCornerShape(12.dp)
@@ -303,10 +326,16 @@ fun WaybackWebViewScreen(
   onBack: () -> Unit,
   modifier: Modifier = Modifier
 ) {
-  var isLoading by remember { mutableStateOf(true) }
-  var currentUrl by remember { mutableStateOf(archivedUrl) }
-  var errorMsg by remember { mutableStateOf<String?>(null) }
+  val initialUrl = remember(archivedUrl) { normalizeWaybackHttpsUrl(archivedUrl) }
+  var isLoading by remember { mutableStateOf(initialUrl != null) }
+  var currentUrl by remember { mutableStateOf(initialUrl ?: archivedUrl) }
+  var errorMsg by remember {
+    mutableStateOf(
+      if (initialUrl == null) "Only HTTPS pages on web.archive.org can be opened here." else null
+    )
+  }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
+  var rendererGeneration by remember { mutableIntStateOf(0) }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -324,7 +353,18 @@ fun WaybackWebViewScreen(
           }
         },
         actions = {
-          IconButton(onClick = { webViewRef?.reload() }) {
+          IconButton(onClick = {
+            val active = webViewRef
+            if (active != null) {
+              errorMsg = null
+              isLoading = true
+              active.reload()
+            } else if (initialUrl != null) {
+              errorMsg = null
+              isLoading = true
+              rendererGeneration += 1
+            }
+          }) {
             Icon(Icons.Default.Refresh, contentDescription = "Reload")
           }
         }
@@ -349,36 +389,122 @@ fun WaybackWebViewScreen(
           )
         }
       }
-      AndroidView(
-        factory = { ctx ->
-          WebView(ctx).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.builtInZoomControls = true
-            settings.displayZoomControls = false
-            webViewClient = object : WebViewClient() {
-              override fun onPageFinished(view: WebView?, url: String?) {
-                isLoading = false
-                if (!url.isNullOrBlank()) currentUrl = url
-              }
-
-              override fun onReceivedError(
-                view: WebView?,
-                request: WebResourceRequest?,
-                error: WebResourceError?
-              ) {
-                if (request?.isForMainFrame == true) {
-                  isLoading = false
-                  errorMsg = "Some archived resources could not be loaded from Wayback."
+      if (initialUrl != null) {
+        key(rendererGeneration) {
+          AndroidView(
+            factory = { ctx ->
+              WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.builtInZoomControls = true
+                settings.displayZoomControls = false
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                  settings.safeBrowsingEnabled = true
                 }
+
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.setAcceptCookie(false)
+                cookieManager.setAcceptThirdPartyCookies(this, false)
+
+                webViewClient = object : WebViewClient() {
+                  override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                  ): Boolean {
+                    val targetUri = request?.url ?: return true
+                    if (isAllowedWaybackUri(targetUri)) {
+                      return false
+                    }
+                    val scheme = targetUri.scheme?.lowercase()
+                    if (scheme == "http" || scheme == "https") {
+                      runCatching {
+                        ctx.startActivity(
+                          Intent(Intent.ACTION_VIEW, targetUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                      }
+                    }
+                    return true
+                  }
+
+                  override fun onPageFinished(view: WebView?, url: String?) {
+                    isLoading = false
+                    if (!url.isNullOrBlank()) currentUrl = url
+                  }
+
+                  override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                  ) {
+                    if (request?.isForMainFrame == true) {
+                      isLoading = false
+                      errorMsg = "Some archived resources could not be loaded from Wayback."
+                    }
+                  }
+
+                  override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?
+                  ): Boolean {
+                    if (webViewRef === view) {
+                      webViewRef = null
+                    }
+                    safelyDestroyWebView(view)
+                    isLoading = false
+                    errorMsg = "The page renderer stopped unexpectedly. Tap Reload to try again."
+                    return true
+                  }
+                }
+
+                cookieManager.removeAllCookies {
+                  cookieManager.flush()
+                  post {
+                    if (webViewRef === this@apply) {
+                      loadUrl(initialUrl)
+                    }
+                  }
+                }
+                webViewRef = this
               }
-            }
-            loadUrl(archivedUrl)
-            webViewRef = this
-          }
-        },
-        modifier = Modifier.fillMaxSize()
-      )
+            },
+            onRelease = { wv ->
+              if (webViewRef === wv) {
+                webViewRef = null
+              }
+              safelyDestroyWebView(wv)
+            },
+            modifier = Modifier.fillMaxSize()
+          )
+        }
+      }
     }
   }
+}
+
+private fun isAllowedWaybackUri(uri: Uri): Boolean {
+  val scheme = uri.scheme?.lowercase() ?: return false
+  if (scheme != "https") return false
+  if (!uri.userInfo.isNullOrEmpty()) return false
+  val port = uri.port
+  if (port != -1 && port != 443) return false
+  val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+  return host == "web.archive.org"
+}
+
+private fun normalizeWaybackHttpsUrl(raw: String): String? {
+  val trimmed = raw.trim()
+  if (trimmed.isEmpty()) return null
+  val parsed = Uri.parse(trimmed)
+  val scheme = parsed.scheme?.lowercase() ?: return null
+  val host = parsed.host?.lowercase()?.trimEnd('.') ?: return null
+  if (host != "web.archive.org" || !parsed.userInfo.isNullOrEmpty()) return null
+  val candidate = when (scheme) {
+    "https" -> parsed
+    "http" -> parsed.buildUpon().scheme("https").build()
+    else -> return null
+  }
+  return if (isAllowedWaybackUri(candidate)) candidate.toString() else null
 }

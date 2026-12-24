@@ -3,6 +3,7 @@ package com.example.network
 import com.example.core.FormatUtils
 import com.example.domain.model.ArchiveFile
 import com.example.domain.model.ArchiveItem
+import com.example.domain.model.ArchiveReview
 import com.example.domain.model.ItemMetadata
 import com.example.domain.model.WaybackAvailability
 import com.example.domain.model.WaybackSnapshot
@@ -40,7 +41,7 @@ object ArchiveResponseParser {
         val collections = doc.optStringList("collection")
         val restrictedFlag = doc.optString("access-restricted-item").equals("true", ignoreCase = true) ||
           doc.optBoolean("access-restricted-item", false)
-        val isRestricted = restrictedFlag || collections.any { it.lowercase() in restrictedCollections && restrictedFlag }
+        val isRestricted = restrictedFlag
         if (excludeRestricted && isRestricted) continue
 
         val title = doc.optFirstString("title").ifBlank { identifier }
@@ -49,6 +50,9 @@ object ArchiveResponseParser {
         val date = doc.optFirstString("date").ifBlank { doc.optFirstString("year") }
         val description = stripHtmlTags(doc.optStringList("description").joinToString("\n"))
         val downloads = doc.optLong("downloads", 0L)
+        val favoritesCount = doc.optLong("num_favorites", doc.optLong("favorites", 0L)).coerceAtLeast(0L)
+        val avgRating = parseOptionalRating(doc, "avg_rating")
+        val reviewCount = (parseOptionalCount(doc, "num_reviews") ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
         val formats = doc.optStringList("format")
         val primaryFormat = pickPrimaryDisplayFormat(formats, mediaType)
         val subjects = doc.optStringList("subject")
@@ -68,7 +72,10 @@ object ArchiveResponseParser {
             subjects = subjects,
             language = language,
             thumbnailUrl = FormatUtils.thumbnailUrlFor(identifier),
-            isRestricted = isRestricted
+            isRestricted = isRestricted,
+            favoritesCount = favoritesCount,
+            avgRating = avgRating,
+            reviewCount = reviewCount
           )
         )
       }
@@ -99,7 +106,21 @@ object ArchiveResponseParser {
     val licenseUrl = meta.optFirstString("licenseurl").takeIf { it.isNotBlank() }
     val rights = meta.optStringList("rights").joinToString("; ").takeIf { it.isNotBlank() }
     val itemSize = root.optLong("item_size", -1L).takeIf { it > 0L }
-    val downloads = meta.optLong("downloads", -1L).takeIf { it >= 0L }
+    val downloads = parseOptionalCount(meta, "downloads")
+      ?: parseOptionalCount(root, "downloads")
+    val favoritesCount = parseOptionalCount(meta, "num_favorites")
+      ?: parseOptionalCount(root, "num_favorites")
+      ?: parseOptionalCount(meta, "favorites")
+      ?: parseOptionalCount(root, "favorites")
+    val reviews = parseReviewsArray(root.optJSONArray("reviews"))
+
+    val parsedAvgRating = parseOptionalRating(meta, "avg_rating")
+      ?: parseOptionalRating(root, "avg_rating")
+      ?: reviews.map { it.stars }.filter { it > 0 }.takeIf { it.isNotEmpty() }?.average()?.toFloat()
+    val metaReviewCount = (parseOptionalCount(meta, "num_reviews")
+      ?: parseOptionalCount(root, "num_reviews")
+      ?: 0L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+    val parsedReviewCount = maxOf(metaReviewCount, reviews.size)
 
     val filesJson = root.optJSONArray("files") ?: JSONArray()
     val files = buildList {
@@ -107,11 +128,8 @@ object ArchiveResponseParser {
         val f = filesJson.optJSONObject(i) ?: continue
         val name = f.optString("name").trim()
         if (name.isBlank()) continue
-        // Skip internal archive metadata files from cluttering download actions unless useful,
-        // and never expose private/encrypted lending files
         val isPrivate = f.optString("private").equals("true", ignoreCase = true) ||
           f.optBoolean("private", false)
-        if (isPrivate) continue
 
         val format = f.optString("format").trim().ifBlank {
           name.substringAfterLast('.', "").uppercase()
@@ -124,6 +142,7 @@ object ArchiveResponseParser {
         val track = f.optString("track").takeIf { it.isNotBlank() }
         val lengthSec = parseLengthSeconds(f.optString("length"))
         val md5 = f.optString("md5").takeIf { it.isNotBlank() }
+        val sha1 = f.optString("sha1").takeIf { it.isNotBlank() }
 
         add(
           ArchiveFile(
@@ -135,7 +154,8 @@ object ArchiveResponseParser {
             track = track,
             lengthSeconds = lengthSec,
             md5 = md5,
-            isPrivate = false
+            isPrivate = isPrivate,
+            sha1 = sha1
           )
         )
       }
@@ -159,8 +179,61 @@ object ArchiveResponseParser {
       files = files,
       isRestricted = restrictedFlag,
       isDark = isDark,
-      thumbnailUrl = FormatUtils.thumbnailUrlFor(identifier)
+      thumbnailUrl = FormatUtils.thumbnailUrlFor(identifier),
+      favoritesCount = favoritesCount,
+      avgRating = parsedAvgRating,
+      reviewCount = parsedReviewCount,
+      reviews = reviews
     )
+  }
+
+  fun parseItemReviews(rawJson: String): List<ArchiveReview> {
+    val trimmed = rawJson.trim()
+    if (trimmed.isEmpty()) return emptyList()
+    return runCatching {
+      val arr = when {
+        trimmed.startsWith("[") -> JSONArray(trimmed)
+        trimmed.startsWith("{") -> {
+          val obj = JSONObject(trimmed)
+          obj.optJSONArray("reviews")
+            ?: obj.optJSONObject("value")?.optJSONArray("reviews")
+            ?: JSONArray()
+        }
+        else -> JSONArray()
+      }
+      parseReviewsArray(arr)
+    }.getOrDefault(emptyList())
+  }
+
+  private fun parseReviewsArray(reviewsJson: JSONArray?): List<ArchiveReview> {
+    if (reviewsJson == null || reviewsJson.length() == 0) return emptyList()
+    return buildList {
+      for (i in 0 until reviewsJson.length()) {
+        val r = reviewsJson.optJSONObject(i) ?: continue
+        val reviewTitle = stripHtmlTags(r.optString("reviewtitle"))
+        val reviewBody = stripHtmlTags(r.optString("reviewbody"))
+        val reviewer = r.optString("reviewer").trim().ifBlank { "Anonymous" }
+        val rawDate = r.optString("reviewdate").ifBlank { r.optString("createdate") }
+        val reviewDate = FormatUtils.formatReviewDate(rawDate)
+        val starsRaw = r.opt("stars")
+        val stars = when (starsRaw) {
+          is Number -> starsRaw.toInt()
+          is String -> starsRaw.trim().toIntOrNull() ?: starsRaw.trim().toFloatOrNull()?.toInt() ?: 0
+          else -> 0
+        }
+        if (reviewTitle.isNotBlank() || reviewBody.isNotBlank() || stars > 0) {
+          add(
+            ArchiveReview(
+              title = reviewTitle,
+              body = reviewBody,
+              reviewer = reviewer,
+              date = reviewDate,
+              stars = stars.coerceIn(0, 5)
+            )
+          )
+        }
+      }
+    }.sortedByDescending { it.date }
   }
 
   fun parseWaybackAvailability(requestedUrl: String, rawJson: String): WaybackAvailability {
@@ -264,6 +337,28 @@ object ArchiveResponseParser {
 
   private fun JSONObject.optFirstString(key: String): String {
     return optStringList(key).firstOrNull().orEmpty()
+  }
+
+  private fun parseOptionalRating(obj: JSONObject, key: String): Float? {
+    if (!obj.has(key) || obj.isNull(key)) return null
+    val raw = obj.opt(key)
+    val value = when (raw) {
+      is Number -> raw.toFloat()
+      is String -> raw.trim().toFloatOrNull()
+      else -> null
+    } ?: return null
+    return value.takeIf { it > 0f && it <= 5f }
+  }
+
+  private fun parseOptionalCount(obj: JSONObject, key: String): Long? {
+    if (!obj.has(key) || obj.isNull(key)) return null
+    val raw = obj.opt(key)
+    val value = when (raw) {
+      is Number -> raw.toLong()
+      is String -> raw.trim().toLongOrNull()
+      else -> null
+    } ?: return null
+    return value.takeIf { it >= 0L }
   }
 
   private fun pickPrimaryDisplayFormat(formats: List<String>, mediaType: String): String {

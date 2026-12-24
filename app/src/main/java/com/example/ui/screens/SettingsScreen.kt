@@ -1,16 +1,26 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,64 +31,88 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Backup
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.VideoSettings
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.core.AppIconVariant
-import com.example.core.ExternalLinksConfig
-import com.example.domain.model.ColorPalettePreset
-import com.example.domain.model.ReadingFontFamily
-import com.example.domain.model.ThemeMode
-import com.example.domain.model.ViewMode
-import com.example.ui.theme.AccentColorOptions
+import com.example.core.AppUpdateChecker
+import com.example.core.AppUpdateInfo
+import com.example.domain.model.AppPreferences
+import com.example.domain.model.ProxyMode
+import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.CustomPaletteDialog
 import com.example.ui.viewmodel.SettingsViewModel
+import com.example.ui.viewmodel.StorageStats
+import java.util.Locale
+import kotlinx.coroutines.launch
+
+private enum class SettingsCategory(
+  val title: String,
+  val icon: ImageVector
+) {
+  APPEARANCE("Appearance & Layout", Icons.Default.Palette),
+  VIDEO_PLAYER("Video Player", Icons.Default.VideoSettings),
+  AUDIO_PLAYER("Audio Player", Icons.Default.Headphones),
+  READER_TYPOGRAPHY("Reader & Typography", Icons.AutoMirrored.Filled.MenuBook),
+  SEARCH_PRIVACY("Search & History", Icons.Default.Search),
+  NETWORK("Network, DNS & Proxy", Icons.Default.Public),
+  DOWNLOADS_STORAGE("Downloads & Storage", Icons.Default.CloudDownload),
+  PERFORMANCE("Performance", Icons.Default.Speed),
+  UPDATES("App Updates", Icons.Default.SystemUpdate),
+  ABOUT("About Librix", Icons.Default.Info)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
   viewModel: SettingsViewModel,
-  isSignedIn: Boolean,
   onBack: () -> Unit,
-  onOpenAccount: () -> Unit,
   onOpenDownloads: () -> Unit,
   onOpenBackup: () -> Unit,
   onOpenExternalUrl: (String) -> Unit,
@@ -87,8 +121,21 @@ fun SettingsScreen(
   val prefs by viewModel.preferences.collectAsStateWithLifecycle()
   val stats by viewModel.storageStats.collectAsStateWithLifecycle()
   val feedback by viewModel.feedback.collectAsStateWithLifecycle()
+  val proxyTestState by viewModel.proxyTestState.collectAsStateWithLifecycle()
+
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
+  val scope = rememberCoroutineScope()
+
+  var activeCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+  var showCustomPaletteDialog by remember { mutableStateOf(false) }
+  var isCheckingStable by remember { mutableStateOf(false) }
+  var isCheckingBeta by remember { mutableStateOf(false) }
+  var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
+  BackHandler(enabled = activeCategory != null) {
+    activeCategory = null
+  }
 
   val folderPicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocumentTree()
@@ -104,6 +151,12 @@ fun SettingsScreen(
     }
   }
 
+  val notifPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission()
+  ) { granted ->
+    viewModel.setDownloadNotifications(granted)
+  }
+
   LaunchedEffect(feedback) {
     feedback?.let {
       snackbarHostState.showSnackbar(it)
@@ -116,421 +169,579 @@ fun SettingsScreen(
     snackbarHost = { SnackbarHost(snackbarHostState) },
     topBar = {
       TopAppBar(
-        title = { Text("Settings & Customization") },
+        title = {
+          Text(
+            text = activeCategory?.title ?: "Settings",
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+          )
+        },
         navigationIcon = {
-          IconButton(onClick = onBack) {
+          IconButton(
+            onClick = {
+              if (activeCategory != null) activeCategory = null else onBack()
+            }
+          ) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
           }
         }
       )
     }
   ) { innerPadding ->
-    LazyColumn(
+    AnimatedContent(
+      targetState = activeCategory,
+      transitionSpec = {
+        val enteringSub = targetState != null
+        val enterSlide = slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) {
+          if (enteringSub) it / 4 else -it / 4
+        } + fadeIn(tween(180))
+        val exitSlide = slideOutHorizontally(tween(200, easing = FastOutSlowInEasing)) {
+          if (enteringSub) -it / 6 else it / 4
+        } + fadeOut(tween(160))
+        enterSlide togetherWith exitSlide
+      },
+      label = "settings_category_transition",
       modifier = Modifier
         .fillMaxSize()
-        .padding(innerPadding),
-      contentPadding = PaddingValues(16.dp),
-      verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-      // A. Appearance & App Icon Switcher
-      item {
-        SettingsSectionCard(title = "Appearance") {
-          Text("Theme Mode", style = MaterialTheme.typography.labelLarge)
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ThemeMode.entries.forEach { mode ->
-              FilterChip(
-                selected = prefs.themeMode == mode,
-                onClick = { viewModel.setThemeMode(mode) },
-                label = { Text(mode.label) }
-              )
+        .padding(innerPadding)
+    ) { category ->
+      when (category) {
+        null -> SettingsHubContent(
+          prefs = prefs,
+          stats = stats,
+          formatBytes = viewModel::formatBytes,
+          onSelectCategory = { activeCategory = it },
+          onOpenBackup = onOpenBackup
+        )
+
+        SettingsCategory.APPEARANCE -> AppearanceSettingsContent(
+          prefs = prefs,
+          viewModel = viewModel,
+          onOpenCustomPalette = { showCustomPaletteDialog = true }
+        )
+
+        SettingsCategory.VIDEO_PLAYER -> VideoPlayerSettingsContent(
+          prefs = prefs,
+          viewModel = viewModel
+        )
+
+        SettingsCategory.AUDIO_PLAYER -> AudioPlayerSettingsContent(
+          prefs = prefs,
+          viewModel = viewModel
+        )
+
+        SettingsCategory.READER_TYPOGRAPHY -> ReaderTypographySettingsContent(
+          prefs = prefs,
+          viewModel = viewModel
+        )
+
+        SettingsCategory.SEARCH_PRIVACY -> SearchPrivacySettingsContent(
+          prefs = prefs,
+          viewModel = viewModel
+        )
+
+        SettingsCategory.NETWORK -> NetworkSettingsContent(
+          prefs = prefs,
+          proxyTestState = proxyTestState,
+          viewModel = viewModel
+        )
+
+        SettingsCategory.DOWNLOADS_STORAGE -> DownloadsStorageSettingsContent(
+          prefs = prefs,
+          stats = stats,
+          viewModel = viewModel,
+          onPickFolder = { folderPicker.launch(null) },
+          onRequestNotifPermission = {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+              notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
-          }
+          },
+          onOpenDownloads = onOpenDownloads
+        )
 
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            SettingSwitchRow(
-              title = "Dynamic Color (Material You)",
-              subtitle = "Use wallpaper-derived system colors",
-              checked = prefs.dynamicColor,
-              onCheckedChange = { viewModel.setDynamicColor(it) }
-            )
-          }
+        SettingsCategory.PERFORMANCE -> PerformanceSettingsContent(
+          prefs = prefs,
+          stats = stats,
+          viewModel = viewModel,
+          onOpenStorage = { activeCategory = SettingsCategory.DOWNLOADS_STORAGE }
+        )
 
-          Text("Preset Color Palette", style = MaterialTheme.typography.labelLarge)
-          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(ColorPalettePreset.entries) { preset ->
-              FilterChip(
-                selected = !prefs.dynamicColor && prefs.colorPalette == preset && prefs.accentOverrideHex == null,
-                onClick = {
-                  viewModel.setDynamicColor(false)
-                  viewModel.setColorPalette(preset)
-                },
-                label = { Text(preset.label) }
-              )
-            }
-          }
-
-          Text("Accent Color", style = MaterialTheme.typography.labelLarge)
-          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            AccentColorOptions.forEach { hex ->
-              val selected = prefs.accentOverrideHex == hex
-              Box(
-                modifier = Modifier
-                  .minimumInteractiveComponentSize()
-                  .size(36.dp)
-                  .clip(CircleShape)
-                  .background(Color(hex))
-                  .border(
-                    width = if (selected) 3.dp else 1.dp,
-                    color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.outline,
-                    shape = CircleShape
+        SettingsCategory.UPDATES -> UpdatesSettingsContent(
+          prefs = prefs,
+          isCheckingStable = isCheckingStable,
+          isCheckingBeta = isCheckingBeta,
+          viewModel = viewModel,
+          onCheckStableNow = {
+            isCheckingStable = true
+            scope.launch {
+              val res = AppUpdateChecker.checkLatestStableRelease()
+              isCheckingStable = false
+              res.onSuccess { info ->
+                if (info != null) {
+                  availableUpdate = info
+                } else {
+                  snackbarHostState.showSnackbar(
+                    "You are on the latest Stable version (v${BuildConfig.VERSION_NAME})."
                   )
-                  .clickable {
-                    viewModel.setDynamicColor(false)
-                    viewModel.setAccentOverride(hex)
-                  },
-                contentAlignment = Alignment.Center
-              ) {
-                if (selected) {
-                  Icon(Icons.Default.Check, contentDescription = "Selected accent", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
+              }.onFailure { err ->
+                snackbarHostState.showSnackbar(err.message ?: "Could not check Stable updates right now.")
+              }
+            }
+          },
+          onCheckBetaNow = {
+            isCheckingBeta = true
+            scope.launch {
+              val res = AppUpdateChecker.checkLatestBetaRelease()
+              isCheckingBeta = false
+              res.onSuccess { info ->
+                if (info != null) {
+                  availableUpdate = info
+                } else {
+                  snackbarHostState.showSnackbar(
+                    "No newer Beta pre-release available (current v${BuildConfig.VERSION_NAME})."
+                  )
+                }
+              }.onFailure { err ->
+                snackbarHostState.showSnackbar(err.message ?: "Could not check Beta updates right now.")
               }
             }
           }
+        )
 
-          HorizontalDivider()
-          Text("App Launcher Icon", style = MaterialTheme.typography.labelLarge)
-          Text(
-            "Choose your preferred Librix home-screen icon style",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-          )
-          LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(AppIconVariant.entries, key = { it.id }) { variant ->
-              val isSelected = prefs.appIconVariantId == variant.id
-              Card(
-                onClick = { viewModel.selectAppIcon(variant) },
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(
-                  containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer
-                ),
-                modifier = Modifier
-                  .width(136.dp)
-                  .testTag("icon_variant_${variant.id}")
-              ) {
-                Column(
-                  modifier = Modifier.padding(10.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                  Image(
-                    painter = painterResource(variant.drawableRes),
-                    contentDescription = variant.displayName,
-                    modifier = Modifier.size(52.dp)
-                  )
-                  Spacer(Modifier.height(8.dp))
-                  Text(
-                    text = variant.displayName,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                  )
-                  Text(
-                    text = variant.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                  )
-                }
-              }
+        SettingsCategory.ABOUT -> AboutLibrixSettingsContent(
+          appIconVariantId = prefs.appIconVariantId,
+          updateChannelLabel = prefs.autoUpdateChannel.label,
+          onOpenExternalUrl = onOpenExternalUrl,
+          onVersionInfoCopied = {
+            scope.launch {
+              snackbarHostState.showSnackbar("Version info copied to clipboard.")
             }
           }
-        }
+        )
       }
+    }
+  }
 
-      // B. Layout Customization
-      item {
-        SettingsSectionCard(title = "Layout Customization") {
-          Text("Default View Mode", style = MaterialTheme.typography.labelLarge)
-          LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(ViewMode.entries) { mode ->
-              FilterChip(
-                selected = prefs.viewMode == mode,
-                onClick = { viewModel.setViewMode(mode) },
-                label = { Text(mode.label) }
-              )
-            }
-          }
-          Text("Card Corner Radius: ${prefs.cardCornerRadiusDp} dp", style = MaterialTheme.typography.labelLarge)
-          Slider(
-            value = prefs.cardCornerRadiusDp.toFloat(),
-            onValueChange = { viewModel.setCardCornerRadius(it.toInt()) },
-            valueRange = 4f..26f
-          )
-          Text("Item Spacing: ${prefs.itemSpacingDp} dp", style = MaterialTheme.typography.labelLarge)
-          Slider(
-            value = prefs.itemSpacingDp.toFloat(),
-            onValueChange = { viewModel.setItemSpacing(it.toInt()) },
-            valueRange = 6f..22f
-          )
-          Text("Grid Columns: ${prefs.gridColumns}", style = MaterialTheme.typography.labelLarge)
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(2, 3, 4).forEach { cols ->
-              FilterChip(
-                selected = prefs.gridColumns == cols,
-                onClick = { viewModel.setGridColumns(cols) },
-                label = { Text("$cols Columns") }
-              )
-            }
-          }
-          SettingSwitchRow(
-            title = "Compact Card Density",
-            checked = prefs.cardDensityCompact,
-            onCheckedChange = { viewModel.setCardDensityCompact(it) }
-          )
-          SettingSwitchRow(
-            title = "Large Thumbnails",
-            checked = prefs.largeThumbnails,
-            onCheckedChange = { viewModel.setLargeThumbnails(it) }
-          )
-        }
+  if (showCustomPaletteDialog) {
+    CustomPaletteDialog(
+      initialPrimaryHex = prefs.accentOverrideHex ?: prefs.colorPalette.primaryHex,
+      initialSecondaryHex = prefs.customSecondaryHex ?: prefs.colorPalette.secondaryHex,
+      onDismiss = { showCustomPaletteDialog = false },
+      onApply = { primary, secondary ->
+        showCustomPaletteDialog = false
+        viewModel.setCustomPalette(primary, secondary)
       }
+    )
+  }
 
-      // C. Typography
-      item {
-        SettingsSectionCard(title = "Typography & Reading") {
-          Text("Interface Text Scale: ${String.format("%.2f", prefs.uiTextScale)}x", style = MaterialTheme.typography.labelLarge)
-          Slider(
-            value = prefs.uiTextScale,
-            onValueChange = { viewModel.setUiTextScale(it) },
-            valueRange = 0.85f..1.25f
-          )
-          Text("Reader Font Size: ${prefs.readerFontSizeSp} sp", style = MaterialTheme.typography.labelLarge)
-          Slider(
-            value = prefs.readerFontSizeSp.toFloat(),
-            onValueChange = { viewModel.setReaderFontSize(it.toInt()) },
-            valueRange = 13f..30f
-          )
-          Text("Reading Font", style = MaterialTheme.typography.labelLarge)
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ReadingFontFamily.entries.forEach { ff ->
-              FilterChip(
-                selected = prefs.readerFontFamily == ff,
-                onClick = { viewModel.setReaderFontFamily(ff) },
-                label = { Text(ff.label) }
-              )
-            }
-          }
-          Text("Reader Line Spacing: ${String.format("%.2f", prefs.readerLineSpacing)}x", style = MaterialTheme.typography.labelLarge)
-          Slider(
-            value = prefs.readerLineSpacing,
-            onValueChange = { viewModel.setReaderLineSpacing(it) },
-            valueRange = 1.2f..2.1f
-          )
-        }
+  availableUpdate?.let { info ->
+    AppUpdateDialog(
+      info = info,
+      onDismiss = { availableUpdate = null },
+      onSkipVersion = {
+        availableUpdate = null
+        viewModel.setSkippedUpdateTag(info.tagName)
       }
+    )
+  }
+}
 
-      // D. Playback
-      item {
-        SettingsSectionCard(title = "Playback") {
-          Text("Default Playback Speed: ${String.format("%.2f", prefs.defaultPlaybackSpeed)}x", style = MaterialTheme.typography.labelLarge)
-          Slider(
-            value = prefs.defaultPlaybackSpeed,
-            onValueChange = { viewModel.setDefaultPlaybackSpeed(it) },
-            valueRange = 0.5f..2.0f
-          )
-          SettingSwitchRow(
-            title = "Auto Resume Media",
-            subtitle = "Continue audio and video from saved position",
-            checked = prefs.autoResumeMedia,
-            onCheckedChange = { viewModel.setAutoResumeMedia(it) }
-          )
-          Text("Default Sleep Timer: ${prefs.defaultSleepTimerMinutes} min", style = MaterialTheme.typography.labelLarge)
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(15, 30, 45, 60).forEach { min ->
-              FilterChip(
-                selected = prefs.defaultSleepTimerMinutes == min,
-                onClick = { viewModel.setDefaultSleepTimer(min) },
-                label = { Text("${min}m") }
-              )
-            }
-          }
-        }
-      }
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SettingsHubContent(
+  prefs: AppPreferences,
+  stats: StorageStats,
+  formatBytes: (Long) -> String,
+  onSelectCategory: (SettingsCategory) -> Unit,
+  onOpenBackup: () -> Unit
+) {
+  val iconVariant = remember(prefs.appIconVariantId) { AppIconVariant.fromId(prefs.appIconVariantId) }
+  val primary = MaterialTheme.colorScheme.primary
+  val summaryGradient = remember(primary) {
+    Brush.linearGradient(
+      colors = listOf(
+        primary.copy(alpha = 0.14f),
+        primary.copy(alpha = 0.04f)
+      )
+    )
+  }
+  val dnsProxyStatus = if (prefs.proxyMode == ProxyMode.NONE) {
+    prefs.dnsProvider.label
+  } else {
+    "${prefs.dnsProvider.label} • ${prefs.proxyMode.label}"
+  }
 
-      // E. Downloads
-      item {
-        SettingsSectionCard(title = "Downloads") {
+  LazyColumn(
+    modifier = Modifier.fillMaxSize(),
+    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(16.dp)
+  ) {
+    // Single compact read-only App Status Hero Card (zero duplicate clickable cards)
+    item {
+      Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)),
+        modifier = Modifier.fillMaxWidth()
+      ) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(summaryGradient)
+            .padding(16.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
           Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
           ) {
+            val isLightIcon = iconVariant == AppIconVariant.MONOCHROME_WHITE || iconVariant == AppIconVariant.LIGHT
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              border = if (isLightIcon) {
+                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+              } else null,
+              modifier = Modifier.size(52.dp)
+            ) {
+              Image(
+                painter = painterResource(iconVariant.drawableRes),
+                contentDescription = "Librix app icon",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+              )
+            }
             Column(modifier = Modifier.weight(1f)) {
-              Text("Download Location", style = MaterialTheme.typography.titleSmall)
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Text(
+                  text = "Librix v${BuildConfig.VERSION_NAME}",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis
+                )
+                StatusPillChip(
+                  text = prefs.autoUpdateChannel.label,
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+              }
               Text(
-                prefs.downloadTreeUri ?: "App Private Storage (Default)",
+                text = "Privacy-first Internet Archive client",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-              )
-            }
-            OutlinedButton(onClick = { folderPicker.launch(null) }) {
-              Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Choose")
-            }
-          }
-          if (prefs.downloadTreeUri != null) {
-            TextButton(onClick = { viewModel.setDownloadTreeUri(null) }) {
-              Text("Reset to App Storage")
-            }
-          }
-          Text("Concurrent Downloads: ${prefs.maxConcurrentDownloads}", style = MaterialTheme.typography.labelLarge)
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(1, 2, 3).forEach { c ->
-              FilterChip(
-                selected = prefs.maxConcurrentDownloads == c,
-                onClick = { viewModel.setMaxConcurrentDownloads(c) },
-                label = { Text("$c") }
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
               )
             }
           }
-          SettingSwitchRow(
-            title = "Wi-Fi Only Downloads",
-            checked = prefs.wifiOnlyDownloads,
-            onCheckedChange = { viewModel.setWifiOnlyDownloads(it) }
-          )
-          SettingSwitchRow(
-            title = "Download Notifications",
-            checked = prefs.downloadNotifications,
-            onCheckedChange = { viewModel.setDownloadNotifications(it) }
-          )
-          SettingSwitchRow(
-            title = "Auto Retry on Transient Error",
-            checked = prefs.autoRetryDownloads,
-            onCheckedChange = { viewModel.setAutoRetryDownloads(it) }
-          )
-          OutlinedButton(onClick = onOpenDownloads, modifier = Modifier.fillMaxWidth()) {
-            Text("Open Download Manager")
-          }
-        }
-      }
-
-      // F. Privacy & Storage
-      item {
-        SettingsSectionCard(title = "Privacy & Storage") {
-          Text(
-            "Cache: ${viewModel.formatBytes(stats.cacheBytes)} • Offline Files: ${viewModel.formatBytes(stats.offlineDownloadsBytes)} • Database: ${viewModel.formatBytes(stats.databaseBytes)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-          )
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { viewModel.clearCache() }, modifier = Modifier.weight(1f)) {
-              Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Clear Cache")
-            }
-            OutlinedButton(onClick = { viewModel.clearSearchHistory() }, modifier = Modifier.weight(1f)) {
-              Text("Clear Searches")
-            }
-          }
-          OutlinedButton(onClick = onOpenBackup, modifier = Modifier.fillMaxWidth()) {
-            Text("Backup & Restore Personal Library")
-          }
-        }
-      }
-
-      // G. Account & Optional Sync
-      item {
-        SettingsSectionCard(title = "Account & Optional Sync") {
-          SettingSwitchRow(
-            title = "Allow Manual IA Favorites Sync",
-            subtitle = "Off by default. Sync only runs when you trigger it after signing in.",
-            checked = prefs.manualSyncEnabled,
-            onCheckedChange = { viewModel.setManualSyncEnabled(it) }
-          )
-          if (prefs.lastSyncTimestamp > 0L) {
-            Text(
-              "Last Sync: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(prefs.lastSyncTimestamp))}",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+          ) {
+            StatusPillChip(
+              text = prefs.themeMode.label,
+              containerColor = MaterialTheme.colorScheme.secondaryContainer,
+              contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            StatusPillChip(
+              text = dnsProxyStatus,
+              containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+              contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            StatusPillChip(
+              text = "${formatBytes(stats.cacheBytes)} cache",
+              containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+              contentColor = MaterialTheme.colorScheme.onSurfaceVariant
             )
           }
-          OutlinedButton(onClick = onOpenAccount, modifier = Modifier.fillMaxWidth()) {
-            Text(if (isSignedIn) "Manage Internet Archive Account" else "Sign In / Guest Mode")
-          }
         }
       }
+    }
 
-      // H. About & External Links
-      item {
-        SettingsSectionCard(title = "About Librix") {
-          Text("Librix v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall)
-          Text(
-            "Privacy-first native Android Internet Archive client. Zero ads, zero tracking, local-first digital library.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-          )
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { onOpenExternalUrl(ExternalLinksConfig.INTERNET_ARCHIVE_ABOUT) }, modifier = Modifier.weight(1f)) {
-              Text("About Archive")
-            }
-            OutlinedButton(onClick = { onOpenExternalUrl(ExternalLinksConfig.INTERNET_ARCHIVE_TERMS) }, modifier = Modifier.weight(1f)) {
-              Text("Archive Terms")
-            }
-          }
-          ExternalLinksConfig.GITHUB_SOURCE_URL?.let { url ->
-            TextButton(onClick = { onOpenExternalUrl(url) }) { Text("GitHub Source Code") }
-          }
-          ExternalLinksConfig.PRIVACY_POLICY_URL?.let { url ->
-            TextButton(onClick = { onOpenExternalUrl(url) }) { Text("Privacy Policy") }
-          }
-          ExternalLinksConfig.SUPPORT_DONATION_URL?.let { url ->
-            TextButton(onClick = { onOpenExternalUrl(url) }) { Text("Support Developer") }
-          }
-        }
+    // Personalization
+    item {
+      SettingsGroupContainer(title = "Personalization") {
+        GroupedSettingsRow(
+          title = SettingsCategory.APPEARANCE.title,
+          subtitle = "${prefs.themeMode.label} • ${prefs.colorPalette.label}",
+          badgeText = prefs.viewMode.label,
+          icon = SettingsCategory.APPEARANCE.icon,
+          iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+          iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.APPEARANCE) },
+          testTag = "settings_cat_appearance"
+        )
       }
+    }
+
+    // Playback & Reading
+    item {
+      SettingsGroupContainer(title = "Playback & Reading") {
+        GroupedSettingsRow(
+          title = SettingsCategory.VIDEO_PLAYER.title,
+          subtitle = "Skip ${prefs.videoSeekSkipSeconds}s • ${prefs.videoDefaultAspectMode.label} • Boost ${String.format(Locale.US, "%.1f", prefs.holdSpeedBoost)}×",
+          badgeText = if (prefs.videoKeepScreenAwake) "Awake" else null,
+          icon = SettingsCategory.VIDEO_PLAYER.icon,
+          iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+          iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.VIDEO_PLAYER) },
+          testTag = "settings_cat_video_player"
+        )
+        GroupDivider()
+        GroupedSettingsRow(
+          title = SettingsCategory.AUDIO_PLAYER.title,
+          subtitle = "Speed ${String.format(Locale.US, "%.1f", prefs.defaultPlaybackSpeed)}× • Skip ${prefs.audioSkipSeconds}s • Timer ${prefs.defaultSleepTimerMinutes}m",
+          badgeText = if (prefs.audioSkipSilenceDefault) "Skip Silence" else null,
+          icon = SettingsCategory.AUDIO_PLAYER.icon,
+          iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+          iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.AUDIO_PLAYER) },
+          testTag = "settings_cat_audio_player"
+        )
+        GroupDivider()
+        GroupedSettingsRow(
+          title = SettingsCategory.READER_TYPOGRAPHY.title,
+          subtitle = "${prefs.readerFontFamily.label} • ${prefs.readerFontSizeSp}sp • Scale ${String.format(Locale.US, "%.2f", prefs.uiTextScale)}×",
+          badgeText = null,
+          icon = SettingsCategory.READER_TYPOGRAPHY.icon,
+          iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+          iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.READER_TYPOGRAPHY) },
+          testTag = "settings_cat_reader_typography"
+        )
+      }
+    }
+
+    // Discovery & Privacy
+    item {
+      val proxySummary = if (prefs.proxyMode == ProxyMode.NONE) "Proxy Off"
+      else "${prefs.proxyMode.label} (${prefs.proxyHost})"
+      SettingsGroupContainer(title = "Discovery & Privacy") {
+        GroupedSettingsRow(
+          title = SettingsCategory.SEARCH_PRIVACY.title,
+          subtitle = "${prefs.searchViewMode.label} • ${prefs.searchDefaultScope.label} • ${if (prefs.saveSearchHistory) "History On" else "History Off"}",
+          badgeText = if (prefs.searchDefaultPublicOnly) "Public" else null,
+          icon = SettingsCategory.SEARCH_PRIVACY.icon,
+          iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+          iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.SEARCH_PRIVACY) },
+          testTag = "settings_cat_search_privacy"
+        )
+        GroupDivider()
+        GroupedSettingsRow(
+          title = SettingsCategory.NETWORK.title,
+          subtitle = "${prefs.dnsProvider.label} • $proxySummary",
+          badgeText = if (prefs.preferIpv4) "IPv4" else "Auto",
+          icon = SettingsCategory.NETWORK.icon,
+          iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+          iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.NETWORK) },
+          testTag = "settings_cat_network"
+        )
+      }
+    }
+
+    // Storage & Data
+    item {
+      SettingsGroupContainer(title = "Storage & Data") {
+        GroupedSettingsRow(
+          title = SettingsCategory.DOWNLOADS_STORAGE.title,
+          subtitle = "${formatBytes(stats.cacheBytes)} cache • ${formatBytes(stats.offlineDownloadsBytes)} offline",
+          badgeText = "${prefs.maxConcurrentDownloads}×",
+          icon = SettingsCategory.DOWNLOADS_STORAGE.icon,
+          iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+          iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.DOWNLOADS_STORAGE) },
+          testTag = "settings_cat_downloads_storage"
+        )
+        GroupDivider()
+        GroupedSettingsRow(
+          title = "Backup & Restore",
+          subtitle = "Save or restore library, bookmarks & settings",
+          badgeText = null,
+          icon = Icons.Default.Backup,
+          iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+          iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+          onClick = onOpenBackup,
+          testTag = "settings_cat_backup"
+        )
+      }
+    }
+
+    // System & Info
+    item {
+      SettingsGroupContainer(title = "System & Info") {
+        GroupedSettingsRow(
+          title = SettingsCategory.PERFORMANCE.title,
+          subtitle = if (prefs.forceHighRefreshRate) "High refresh rate enabled" else "System refresh rate • Reset defaults",
+          badgeText = if (prefs.fastCacheMode) "Fast Cache" else null,
+          icon = SettingsCategory.PERFORMANCE.icon,
+          iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+          iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.PERFORMANCE) },
+          testTag = "settings_cat_performance"
+        )
+        GroupDivider()
+        GroupedSettingsRow(
+          title = SettingsCategory.UPDATES.title,
+          subtitle = "Auto-check ${if (prefs.autoCheckUpdates) "On" else "Off"} • Stable & Beta channels",
+          badgeText = prefs.autoUpdateChannel.label,
+          icon = SettingsCategory.UPDATES.icon,
+          iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+          iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.UPDATES) },
+          testTag = "settings_cat_updates"
+        )
+        GroupDivider()
+        GroupedSettingsRow(
+          title = SettingsCategory.ABOUT.title,
+          subtitle = "Librix v${BuildConfig.VERSION_NAME} • Open-source & ad-free",
+          badgeText = null,
+          icon = SettingsCategory.ABOUT.icon,
+          iconContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+          iconTint = MaterialTheme.colorScheme.onSurface,
+          onClick = { onSelectCategory(SettingsCategory.ABOUT) },
+          testTag = "settings_cat_about"
+        )
+      }
+    }
+
+    item {
+      Spacer(Modifier.height(12.dp))
     }
   }
 }
 
 @Composable
-private fun SettingsSectionCard(
+private fun GroupDivider() {
+  HorizontalDivider(
+    modifier = Modifier.padding(horizontal = 16.dp),
+    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+  )
+}
+
+@Composable
+private fun StatusPillChip(
+  text: String,
+  containerColor: Color,
+  contentColor: Color
+) {
+  Surface(
+    shape = CircleShape,
+    color = containerColor
+  ) {
+    Text(
+      text = text,
+      style = MaterialTheme.typography.labelSmall,
+      fontWeight = FontWeight.SemiBold,
+      color = contentColor,
+      maxLines = 1,
+      softWrap = false,
+      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+    )
+  }
+}
+
+@Composable
+private fun SettingsGroupContainer(
   title: String,
   content: @Composable () -> Unit
 ) {
-  Card(
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-    shape = RoundedCornerShape(16.dp),
-    modifier = Modifier.fillMaxWidth()
-  ) {
-    Column(
-      modifier = Modifier.padding(16.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp)
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text(
+      text = title,
+      style = MaterialTheme.typography.labelLarge,
+      fontWeight = FontWeight.SemiBold,
+      color = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.padding(horizontal = 6.dp)
+    )
+    Surface(
+      shape = RoundedCornerShape(22.dp),
+      color = MaterialTheme.colorScheme.surfaceContainerLow,
+      modifier = Modifier.fillMaxWidth()
     ) {
-      Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-      content()
+      Column(modifier = Modifier.fillMaxWidth()) {
+        content()
+      }
     }
   }
 }
 
 @Composable
-private fun SettingSwitchRow(
+private fun GroupedSettingsRow(
   title: String,
-  subtitle: String? = null,
-  checked: Boolean,
-  onCheckedChange: (Boolean) -> Unit
+  subtitle: String,
+  badgeText: String?,
+  icon: ImageVector,
+  iconContainerColor: Color,
+  iconTint: Color,
+  onClick: () -> Unit,
+  testTag: String
 ) {
   Row(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.SpaceBetween,
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable(onClick = onClick)
+      .padding(horizontal = 16.dp, vertical = 14.dp)
+      .testTag(testTag),
     verticalAlignment = Alignment.CenterVertically
   ) {
+    Box(
+      modifier = Modifier
+        .size(40.dp)
+        .clip(CircleShape)
+        .background(iconContainerColor),
+      contentAlignment = Alignment.Center
+    ) {
+      Icon(
+        imageVector = icon,
+        contentDescription = null,
+        tint = iconTint,
+        modifier = Modifier.size(20.dp)
+      )
+    }
+    Spacer(Modifier.width(14.dp))
     Column(modifier = Modifier.weight(1f)) {
-      Text(title, style = MaterialTheme.typography.titleSmall)
-      if (!subtitle.isNullOrBlank()) {
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+      )
+    }
+    if (!badgeText.isNullOrBlank()) {
+      Spacer(Modifier.width(8.dp))
+      Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+      ) {
+        Text(
+          text = badgeText,
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          softWrap = false,
+          modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
       }
     }
-    Switch(checked = checked, onCheckedChange = onCheckedChange)
+    Spacer(Modifier.width(4.dp))
+    Icon(
+      imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.onSurfaceVariant
+    )
   }
 }

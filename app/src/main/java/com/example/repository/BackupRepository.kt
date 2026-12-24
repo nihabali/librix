@@ -2,6 +2,8 @@ package com.example.repository
 
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
+import com.example.core.FormatUtils
 import com.example.database.BookmarkDao
 import com.example.database.BookmarkEntity
 import com.example.database.CollectionDao
@@ -23,9 +25,12 @@ import com.example.domain.model.ReadingFontFamily
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.ViewMode
 import com.example.settings.SettingsDataStore
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -76,6 +81,60 @@ class BackupRepository(
   companion object {
     const val CURRENT_BACKUP_VERSION = 1
     private const val MANIFEST_NAME = "librix_backup_manifest.json"
+    private const val MAX_MANIFEST_BYTES = 5L * 1024L * 1024L // 5 MB
+    private const val MAX_MEDIA_ENTRY_BYTES = 512L * 1024L * 1024L // 512 MB per file
+    private const val MAX_TOTAL_EXTRACTED_BYTES = 1L * 1024L * 1024L * 1024L // 1 GB total
+    private const val MAX_ZIP_ENTRIES = 5_000
+    private const val COPY_BUFFER_SIZE = 16 * 1024
+
+    internal fun isSafeZipEntryName(name: String): Boolean {
+      if (name.isEmpty()) return false
+      if (name.startsWith("/") || name.startsWith("\\")) return false
+      if (name.contains("..") || name.contains("\\") || name.contains('\u0000')) return false
+      return true
+    }
+
+    internal fun readStreamBounded(input: InputStream, maxBytes: Long): ByteArray {
+      val out = ByteArrayOutputStream()
+      val copied = copyStreamBounded(input, out, maxBytes)
+      if (copied > maxBytes) {
+        throw IllegalArgumentException("Backup manifest exceeds size limit.")
+      }
+      return out.toByteArray()
+    }
+
+    internal fun copyStreamBounded(
+      input: InputStream,
+      output: OutputStream,
+      maxBytes: Long
+    ): Long {
+      val buffer = ByteArray(COPY_BUFFER_SIZE)
+      var total = 0L
+      while (true) {
+        val read = input.read(buffer)
+        if (read == -1) break
+        total += read
+        if (total > maxBytes) {
+          throw IllegalArgumentException("Backup archive exceeds allowed extraction size limit.")
+        }
+        output.write(buffer, 0, read)
+      }
+      return total
+    }
+
+    private fun drainStreamBounded(input: InputStream, maxBytes: Long): Long {
+      val buffer = ByteArray(COPY_BUFFER_SIZE)
+      var total = 0L
+      while (true) {
+        val read = input.read(buffer)
+        if (read == -1) break
+        total += read
+        if (total > maxBytes) {
+          throw IllegalArgumentException("Backup archive exceeds allowed extraction size limit.")
+        }
+      }
+      return total
+    }
   }
 
   suspend fun exportBackupToUri(
@@ -93,10 +152,16 @@ class BackupRepository(
           zip.closeEntry()
 
           if (options.includeMediaFiles) {
+            val internalDownloadsDir = File(context.filesDir, "downloads")
+            val externalDownloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
             downloads.filter { it.state == "completed" }.forEach { task ->
               val file = File(task.localFilePath)
-              if (file.exists() && file.isFile) {
-                val entryName = "media/${task.id}_${file.name}"
+              val inAllowedDir = FormatUtils.isFileInsideDirectory(file, internalDownloadsDir) ||
+                (externalDownloadsDir != null && FormatUtils.isFileInsideDirectory(file, externalDownloadsDir))
+              if (inAllowedDir && file.exists() && file.isFile) {
+                val safeName = FormatUtils.sanitizeFileName(file.name)
+                val safeTaskId = FormatUtils.sanitizeFileName(task.id)
+                val entryName = "media/${safeTaskId}_${safeName}"
                 zip.putNextEntry(ZipEntry(entryName))
                 FileInputStream(file).use { it.copyTo(zip) }
                 zip.closeEntry()
@@ -115,16 +180,34 @@ class BackupRepository(
       runCatching {
         var manifestJsonStr: String? = null
         var mediaCount = 0
+        var entryCount = 0
+        var totalBytesRead = 0L
 
         context.contentResolver.openInputStream(sourceUri)?.use { input ->
           ZipInputStream(input).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
+              entryCount++
+              if (entryCount > MAX_ZIP_ENTRIES) {
+                throw IllegalArgumentException("Invalid backup: too many archive entries.")
+              }
+              val name = entry.name
+              if (!isSafeZipEntryName(name)) {
+                throw IllegalArgumentException("Invalid backup: unsafe entry path rejected.")
+              }
               if (!entry.isDirectory) {
-                if (entry.name == MANIFEST_NAME) {
-                  manifestJsonStr = zis.readBytes().toString(Charsets.UTF_8)
-                } else if (entry.name.startsWith("media/")) {
+                val remaining = (MAX_TOTAL_EXTRACTED_BYTES - totalBytesRead).coerceAtLeast(0L)
+                if (name == MANIFEST_NAME) {
+                  val maxManifest = minOf(MAX_MANIFEST_BYTES, remaining)
+                  val bytes = readStreamBounded(zis, maxManifest)
+                  totalBytesRead += bytes.size
+                  manifestJsonStr = bytes.toString(Charsets.UTF_8)
+                } else if (name.startsWith("media/")) {
+                  val maxEntry = minOf(MAX_MEDIA_ENTRY_BYTES, remaining)
+                  totalBytesRead += drainStreamBounded(zis, maxEntry)
                   mediaCount++
+                } else {
+                  totalBytesRead += drainStreamBounded(zis, remaining)
                 }
               }
               zis.closeEntry()
@@ -189,6 +272,9 @@ class BackupRepository(
     duplicateHandling: DuplicateHandling
   ): Result<String> = withContext(Dispatchers.IO) {
     runCatching {
+      if (preview.rawManifestJson.toByteArray(Charsets.UTF_8).size > MAX_MANIFEST_BYTES) {
+        throw IllegalArgumentException("Backup manifest exceeds size limit.")
+      }
       val root = JSONObject(preview.rawManifestJson)
       val overwrite = duplicateHandling == DuplicateHandling.OVERWRITE_EXISTING
 
@@ -353,22 +439,65 @@ class BackupRepository(
         }
       }
 
-      // 7. Restore optional media files from ZIP
+      // Pre-validate download entries so untrusted URLs are skipped before media extraction
+      val dlArr = root.optJSONArray("downloads") ?: JSONArray()
+      val validTaskIds = mutableSetOf<String>()
+      for (i in 0 until dlArr.length()) {
+        val o = dlArr.optJSONObject(i) ?: continue
+        val taskId = o.optString("id")
+        val downloadUrl = o.optString("downloadUrl")
+        if (taskId.isNotBlank() && FormatUtils.isAllowedArchiveDownloadUrl(downloadUrl)) {
+          validTaskIds.add(taskId)
+        }
+      }
+
+      // 7. Restore optional media files from ZIP (bounded, validated, written via temp file + rename)
       val restoredFilePaths = mutableMapOf<String, String>()
       val downloadsDir = File(context.filesDir, "downloads").apply { mkdirs() }
-      if (preview.includedMediaFilesCount > 0) {
+      if (preview.includedMediaFilesCount > 0 && validTaskIds.isNotEmpty()) {
+        var entryCount = 0
+        var totalExtractedBytes = 0L
         context.contentResolver.openInputStream(sourceUri)?.use { input ->
           ZipInputStream(input).use { zis ->
             var entry = zis.nextEntry
             while (entry != null) {
-              if (!entry.isDirectory && entry.name.startsWith("media/")) {
-                val baseName = entry.name.removePrefix("media/").substringAfterLast('/')
-                val safeName = baseName.replace("..", "_")
+              entryCount++
+              if (entryCount > MAX_ZIP_ENTRIES) {
+                throw IllegalArgumentException("Invalid backup: too many archive entries.")
+              }
+              val name = entry.name
+              if (!isSafeZipEntryName(name)) {
+                throw IllegalArgumentException("Invalid backup: unsafe entry path rejected.")
+              }
+              if (!entry.isDirectory && name.startsWith("media/")) {
+                val baseName = name.removePrefix("media/").substringAfterLast('/')
+                val safeName = FormatUtils.sanitizeFileName(baseName)
+                val taskId = safeName.substringBefore("_")
                 val outFile = File(downloadsDir, safeName)
-                if (outFile.canonicalPath.startsWith(downloadsDir.canonicalPath + File.separator)) {
-                  FileOutputStream(outFile).use { fos -> zis.copyTo(fos) }
-                  val taskId = safeName.substringBefore("_")
-                  restoredFilePaths[taskId] = outFile.absolutePath
+                if (taskId in validTaskIds && FormatUtils.isFileInsideDirectory(outFile, downloadsDir)) {
+                  val remaining = (MAX_TOTAL_EXTRACTED_BYTES - totalExtractedBytes).coerceAtLeast(0L)
+                  val maxEntry = minOf(MAX_MEDIA_ENTRY_BYTES, remaining)
+                  val tempFile = File.createTempFile("restore_", ".tmp", downloadsDir)
+                  var renamed = false
+                  try {
+                    if (!FormatUtils.isFileInsideDirectory(tempFile, downloadsDir)) {
+                      throw SecurityException("Invalid temporary restore destination.")
+                    }
+                    FileOutputStream(tempFile).use { fos ->
+                      totalExtractedBytes += copyStreamBounded(zis, fos, maxEntry)
+                      fos.fd.sync()
+                    }
+                    if (outFile.exists() && !outFile.delete()) {
+                      throw IllegalStateException("Unable to replace existing download file.")
+                    }
+                    if (!tempFile.renameTo(outFile)) {
+                      throw IllegalStateException("Unable to finalize restored media file.")
+                    }
+                    renamed = true
+                    restoredFilePaths[taskId] = outFile.canonicalPath
+                  } finally {
+                    if (!renamed) tempFile.delete()
+                  }
                 }
               }
               zis.closeEntry()
@@ -378,30 +507,34 @@ class BackupRepository(
         }
       }
 
-      // 8. Download Metadata
-      val dlArr = root.optJSONArray("downloads") ?: JSONArray()
+      // 8. Download Metadata (never trust localFilePath; only accept HTTPS archive.org downloadUrl)
       for (i in 0 until dlArr.length()) {
         val o = dlArr.optJSONObject(i) ?: continue
         val taskId = o.optString("id")
         if (taskId.isBlank()) continue
+        val downloadUrl = o.optString("downloadUrl").trim()
+        if (!FormatUtils.isAllowedArchiveDownloadUrl(downloadUrl)) continue
         if (!overwrite && downloadDao.getById(taskId) != null) continue
+        val fileName = o.optString("fileName")
+        val rebuiltFile = File(downloadsDir, FormatUtils.sanitizeFileName(fileName))
         val restoredPath = restoredFilePaths[taskId]
-        val origPath = o.optString("localFilePath")
-        val finalPath = restoredPath ?: origPath
-        val fileExists = File(finalPath).exists()
+        val targetFile = if (restoredPath != null) File(restoredPath) else rebuiltFile
+        if (!FormatUtils.isFileInsideDirectory(targetFile, downloadsDir)) continue
+        val finalPath = targetFile.canonicalPath
+        val fileExists = targetFile.exists() && targetFile.isFile
         val state = if (fileExists && o.optString("state") == "completed") "completed" else "paused"
         downloadDao.upsert(
           DownloadTaskEntity(
             id = taskId,
             identifier = o.optString("identifier"),
             itemTitle = o.optString("itemTitle"),
-            fileName = o.optString("fileName"),
+            fileName = fileName,
             format = o.optString("format"),
-            downloadUrl = o.optString("downloadUrl"),
+            downloadUrl = downloadUrl,
             localFilePath = finalPath,
             thumbnailUrl = o.optString("thumbnailUrl", ""),
             totalBytes = o.optLong("totalBytes", 0L),
-            downloadedBytes = if (fileExists) File(finalPath).length() else 0L,
+            downloadedBytes = if (fileExists) targetFile.length() else 0L,
             state = state,
             createdAt = o.optLong("createdAt", System.currentTimeMillis()),
             updatedAt = System.currentTimeMillis()
@@ -414,8 +547,12 @@ class BackupRepository(
         val restored = AppPreferences(
           themeMode = ThemeMode.fromId(p.optString("themeMode", "system")),
           dynamicColor = p.optBoolean("dynamicColor", false),
-          colorPalette = ColorPalettePreset.fromId(p.optString("colorPalette", "archival_navy")),
+          pureBlackDarkMode = p.optBoolean("pureBlackDarkMode", false),
+          monochromeMode = p.optBoolean("monochromeMode", false),
+          colorPalette = ColorPalettePreset.fromId(p.optString("colorPalette", "indigo")),
           accentOverrideHex = if (p.has("accentOverrideHex")) p.optLong("accentOverrideHex") else null,
+          customSecondaryHex = if (p.has("customSecondaryHex")) p.optLong("customSecondaryHex") else null,
+          forceHighRefreshRate = p.optBoolean("forceHighRefreshRate", false),
           viewMode = ViewMode.fromId(p.optString("viewMode", "standard")),
           cardCornerRadiusDp = p.optInt("cardCornerRadiusDp", 16),
           cardDensityCompact = p.optBoolean("cardDensityCompact", false),
@@ -575,8 +712,12 @@ class BackupRepository(
       root.put("preferences", JSONObject().apply {
         put("themeMode", prefs.themeMode.id)
         put("dynamicColor", prefs.dynamicColor)
+        put("pureBlackDarkMode", prefs.pureBlackDarkMode)
+        put("monochromeMode", prefs.monochromeMode)
         put("colorPalette", prefs.colorPalette.id)
         prefs.accentOverrideHex?.let { put("accentOverrideHex", it) }
+        prefs.customSecondaryHex?.let { put("customSecondaryHex", it) }
+        put("forceHighRefreshRate", prefs.forceHighRefreshRate)
         put("viewMode", prefs.viewMode.id)
         put("cardCornerRadiusDp", prefs.cardCornerRadiusDp)
         put("cardDensityCompact", prefs.cardDensityCompact)

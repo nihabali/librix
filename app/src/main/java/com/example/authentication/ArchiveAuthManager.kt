@@ -2,7 +2,9 @@ package com.example.authentication
 
 import android.content.Context
 import android.webkit.CookieManager
+import com.example.core.FormatUtils
 import com.example.domain.model.UserAccount
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +27,24 @@ class ArchiveAuthManager(
 
   private val _account = MutableStateFlow(UserAccount())
   val account: StateFlow<UserAccount> = _account.asStateFlow()
+
+  private val authStateListeners = CopyOnWriteArrayList<() -> Unit>()
+
+  fun addAuthStateListener(listener: () -> Unit) {
+    authStateListeners.addIfAbsent(listener)
+  }
+
+  fun removeAuthStateListener(listener: () -> Unit) {
+    authStateListeners.remove(listener)
+  }
+
+  private fun notifyAuthStateChanged() {
+    authStateListeners.forEach { listener ->
+      runCatching { listener() }
+    }
+  }
+
+  fun isArchiveHost(host: String): Boolean = FormatUtils.isArchiveHost(host)
 
   init {
     restoreSession()
@@ -52,6 +72,67 @@ class ArchiveAuthManager(
     val enc = prefs.getString(KEY_ENC_COOKIE, null) ?: return null
     return KeystoreCrypto.decrypt(enc)
   }
+
+  fun saveS3Keys(accessKey: String, secretKey: String) {
+    val access = accessKey.trim()
+    val secret = secretKey.trim()
+    if (access.isBlank() || secret.isBlank()) return
+    prefs.edit()
+      .putString(KEY_ENC_S3_ACCESS, KeystoreCrypto.encrypt(access))
+      .putString(KEY_ENC_S3_SECRET, KeystoreCrypto.encrypt(secret))
+      .apply()
+  }
+
+  fun getS3Keys(): Pair<String, String>? {
+    val encA = prefs.getString(KEY_ENC_S3_ACCESS, null) ?: return null
+    val encS = prefs.getString(KEY_ENC_S3_SECRET, null) ?: return null
+    val a = KeystoreCrypto.decrypt(encA)?.trim().orEmpty()
+    val s = KeystoreCrypto.decrypt(encS)?.trim().orEmpty()
+    return if (a.isNotBlank() && s.isNotBlank()) a to s else null
+  }
+
+  fun clearS3Keys() {
+    prefs.edit()
+      .remove(KEY_ENC_S3_ACCESS)
+      .remove(KEY_ENC_S3_SECRET)
+      .apply()
+  }
+
+  /**
+   * Attempts to retrieve the signed-in user's IAS3 keys from archive.org/account/s3.php
+   * using their active session cookie. Falls back gracefully if manual entry is needed.
+   */
+  suspend fun tryFetchS3KeysFromSession(): Result<Pair<String, String>> =
+    withContext(Dispatchers.IO) {
+      val cookie = getEncryptedCookieHeader()
+        ?: return@withContext Result.failure(IllegalStateException("Sign in first to load your S3 keys."))
+      runCatching {
+        val request = Request.Builder()
+          .url("https://archive.org/account/s3.php?output=json")
+          .header("Cookie", cookie)
+          .build()
+        okHttpClient.newCall(request).execute().use { response ->
+          val raw = response.body?.string().orEmpty()
+          if (!response.isSuccessful) {
+            throw IllegalStateException("Could not load S3 keys automatically (HTTP ${response.code}).")
+          }
+          val json = runCatching { JSONObject(raw) }.getOrNull()
+          val access = json?.optString("key")?.takeIf { it.isNotBlank() }
+            ?: json?.optString("access_key")?.takeIf { it.isNotBlank() }
+            ?: Regex("Your S3 access key[^A-Za-z0-9]{0,20}([A-Za-z0-9]{12,})", RegexOption.IGNORE_CASE)
+              .find(raw)?.groupValues?.getOrNull(1)
+          val secret = json?.optString("secret")?.takeIf { it.isNotBlank() }
+            ?: json?.optString("secret_key")?.takeIf { it.isNotBlank() }
+            ?: Regex("Your S3 secret key[^A-Za-z0-9]{0,20}([A-Za-z0-9]{12,})", RegexOption.IGNORE_CASE)
+              .find(raw)?.groupValues?.getOrNull(1)
+          if (access.isNullOrBlank() || secret.isNullOrBlank()) {
+            throw IllegalStateException("Open archive.org/account/s3.php to copy your S3 keys and paste them below.")
+          }
+          saveS3Keys(access, secret)
+          access to secret
+        }
+      }
+    }
 
   /**
    * Authenticates against Internet Archive's official xauthn API (used by official IA clients)
@@ -131,6 +212,8 @@ class ArchiveAuthManager(
     }
     val decodedEmail = runCatching { java.net.URLDecoder.decode(userCookie, "UTF-8") }
       .getOrDefault(userCookie)
+      .substringBefore(";")
+      .trim()
     val handle = decodedEmail.substringBefore("@").ifBlank { "Archive Member" }
     val account = saveSession(
       cookieHeader = "logged-in-user=$userCookie; logged-in-sig=$sigCookie",
@@ -161,6 +244,7 @@ class ArchiveAuthManager(
       email = email
     )
     _account.value = acct
+    notifyAuthStateChanged()
     return acct
   }
 
@@ -171,10 +255,13 @@ class ArchiveAuthManager(
       CookieManager.getInstance().flush()
     }
     _account.value = UserAccount()
+    notifyAuthStateChanged()
   }
 
   companion object {
     private const val KEY_ENC_COOKIE = "enc_cookie"
+    private const val KEY_ENC_S3_ACCESS = "enc_s3_access"
+    private const val KEY_ENC_S3_SECRET = "enc_s3_secret"
     private const val KEY_USERNAME = "username"
     private const val KEY_SCREEN_NAME = "screen_name"
     private const val KEY_EMAIL = "email"

@@ -22,13 +22,16 @@ class LibrixViewModelFactory(
       ) as T
       modelClass.isAssignableFrom(SearchViewModel::class.java) -> SearchViewModel(
         archiveRepository = container.archiveRepository,
-        libraryRepository = container.libraryRepository
+        libraryRepository = container.libraryRepository,
+        settingsDataStore = container.settingsDataStore
       ) as T
       modelClass.isAssignableFrom(ItemDetailsViewModel::class.java) -> ItemDetailsViewModel(
         identifier = identifierArg.orEmpty(),
         archiveRepository = container.archiveRepository,
         libraryRepository = container.libraryRepository,
-        downloadManager = container.downloadManager
+        downloadManager = container.downloadManager,
+        authManager = container.authManager,
+        settingsDataStore = container.settingsDataStore
       ) as T
       modelClass.isAssignableFrom(LibraryViewModel::class.java) -> LibraryViewModel(
         libraryRepository = container.libraryRepository,

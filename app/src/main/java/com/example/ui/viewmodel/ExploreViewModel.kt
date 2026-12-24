@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppResult
 import com.example.domain.model.ArchiveItem
+import com.example.domain.model.MediaTypeFilter
 import com.example.repository.ArchiveRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,11 +18,13 @@ data class ExploreCategorySpec(
   val title: String,
   val subtitle: String,
   val luceneQuery: String,
-  val sort: String = "downloads desc"
+  val sort: String = "downloads desc",
+  val collectionIdentifier: String? = null
 )
 
 data class ExploreUiState(
   val activeCategory: ExploreCategorySpec? = null,
+  val mediaTypeFilter: MediaTypeFilter = MediaTypeFilter.ALL,
   val items: List<ArchiveItem> = emptyList(),
   val totalFound: Int = 0,
   val currentPage: Int = 1,
@@ -86,14 +89,25 @@ class ExploreViewModel(
     ExploreCategorySpec("community_media", "Other", "Community Media", "Community-contributed items", "(collection:opensource OR collection:opensource_audio OR collection:opensource_movies) AND -access-restricted-item:true")
   ).groupBy { it.groupTitle }
 
-  fun openCategory(spec: ExploreCategorySpec) {
+  private fun effectiveQuery(spec: ExploreCategorySpec, filter: MediaTypeFilter): String {
+    val mt = filter.apiMediaType ?: return spec.luceneQuery
+    return if (spec.collectionIdentifier != null) {
+      "collection:(${spec.collectionIdentifier}) AND mediatype:$mt AND -access-restricted-item:true"
+    } else {
+      spec.luceneQuery
+    }
+  }
+
+  fun openCategory(spec: ExploreCategorySpec, filter: MediaTypeFilter = MediaTypeFilter.ALL) {
     _uiState.value = ExploreUiState(
       activeCategory = spec,
+      mediaTypeFilter = filter,
       isLoading = true,
       currentPage = 1
     )
     viewModelScope.launch {
-      when (val res = archiveRepository.fetchRawQuery(spec.luceneQuery, sort = spec.sort, rows = 24, page = 1)) {
+      val query = effectiveQuery(spec, filter)
+      when (val res = archiveRepository.fetchRawQuery(query, sort = spec.sort, rows = 24, page = 1)) {
         is AppResult.Success -> _uiState.update {
           it.copy(
             items = res.data.items,
@@ -108,6 +122,27 @@ class ExploreViewModel(
         is AppResult.Loading -> Unit
       }
     }
+  }
+
+  fun openCollection(identifier: String, title: String) {
+    openCategory(
+      ExploreCategorySpec(
+        id = "collection_$identifier",
+        groupTitle = "Collection",
+        title = title,
+        subtitle = "collection:$identifier",
+        luceneQuery = "collection:($identifier) AND -access-restricted-item:true",
+        sort = "downloads desc",
+        collectionIdentifier = identifier
+      ),
+      filter = MediaTypeFilter.ALL
+    )
+  }
+
+  fun setMediaTypeFilter(filter: MediaTypeFilter) {
+    val spec = _uiState.value.activeCategory ?: return
+    if (_uiState.value.mediaTypeFilter == filter) return
+    openCategory(spec, filter)
   }
 
   fun openCustomQuery(title: String, subtitle: String, luceneQuery: String) {
@@ -129,7 +164,8 @@ class ExploreViewModel(
     val nextPage = state.currentPage + 1
     _uiState.update { it.copy(isLoadingMore = true) }
     viewModelScope.launch {
-      when (val res = archiveRepository.fetchRawQuery(spec.luceneQuery, sort = spec.sort, rows = 24, page = nextPage)) {
+      val query = effectiveQuery(spec, state.mediaTypeFilter)
+      when (val res = archiveRepository.fetchRawQuery(query, sort = spec.sort, rows = 24, page = nextPage)) {
         is AppResult.Success -> {
           val combined = (state.items + res.data.items).distinctBy { it.identifier }
           _uiState.update {

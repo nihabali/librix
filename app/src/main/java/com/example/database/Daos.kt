@@ -168,6 +168,58 @@ interface DownloadDao {
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun upsert(entity: DownloadTaskEntity)
 
+  @Query(
+    """
+    UPDATE download_tasks
+    SET downloadedBytes = :downloadedBytes,
+        totalBytes = CASE WHEN :totalBytes > 0 THEN :totalBytes ELSE totalBytes END,
+        supportsRange = :supportsRange,
+        speedBytesPerSec = :speedBytesPerSec,
+        etaSeconds = :etaSeconds,
+        updatedAt = :updatedAt
+    WHERE id = :id
+    """
+  )
+  suspend fun updateProgress(
+    id: String,
+    downloadedBytes: Long,
+    totalBytes: Long,
+    supportsRange: Boolean,
+    speedBytesPerSec: Long,
+    etaSeconds: Long,
+    updatedAt: Long
+  )
+
+  @Query(
+    """
+    UPDATE download_tasks
+    SET etag = :etag,
+        lastModified = :lastModified,
+        totalBytes = CASE WHEN :totalBytes > 0 THEN :totalBytes ELSE totalBytes END,
+        supportsRange = :supportsRange,
+        updatedAt = :updatedAt
+    WHERE id = :id
+    """
+  )
+  suspend fun updateValidators(
+    id: String,
+    etag: String?,
+    lastModified: String?,
+    totalBytes: Long,
+    supportsRange: Boolean,
+    updatedAt: Long
+  )
+
+  @Query(
+    """
+    UPDATE download_tasks
+    SET expectedMd5 = COALESCE(:md5, expectedMd5),
+        expectedSha1 = COALESCE(:sha1, expectedSha1)
+    WHERE id = :id
+    """
+  )
+  suspend fun updateExpectedChecksums(id: String, md5: String?, sha1: String?)
+
   @Query("DELETE FROM download_tasks WHERE id = :id")
   suspend fun deleteById(id: String)
 }

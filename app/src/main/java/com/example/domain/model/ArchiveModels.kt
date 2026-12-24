@@ -1,5 +1,7 @@
 package com.example.domain.model
 
+import androidx.compose.runtime.Immutable
+
 enum class MediaTypeFilter(
   val id: String,
   val label: String,
@@ -34,13 +36,21 @@ enum class SortOption(val id: String, val label: String, val apiSort: String) {
 }
 
 enum class ViewMode(val id: String, val label: String) {
-  STANDARD_CARD("standard", "Standard Card View"),
-  COMPACT_CARD("compact", "Compact Card View"),
+  STANDARD_CARD("standard", "Grid View"),
+  COMPACT_CARD("compact", "List View"),
   LIST("list", "List View"),
   GRID("grid", "Grid View");
 
+  val isGrid: Boolean get() = this == GRID || this == STANDARD_CARD
+
   companion object {
-    fun fromId(id: String): ViewMode = entries.firstOrNull { it.id == id } ?: STANDARD_CARD
+    val displayEntries: List<ViewMode> = listOf(GRID, LIST)
+
+    fun fromId(id: String): ViewMode = when (id) {
+      "list", "compact" -> LIST
+      "grid", "standard" -> GRID
+      else -> GRID
+    }
   }
 }
 
@@ -52,6 +62,7 @@ enum class SearchFieldScope(val id: String, val label: String) {
   IDENTIFIER("identifier", "Identifier")
 }
 
+@Immutable
 data class SearchFilter(
   val query: String = "",
   val scope: SearchFieldScope = SearchFieldScope.ALL,
@@ -66,6 +77,7 @@ data class SearchFilter(
   val sort: SortOption = SortOption.RELEVANCE
 )
 
+@Immutable
 data class ArchiveItem(
   val identifier: String,
   val title: String,
@@ -79,9 +91,22 @@ data class ArchiveItem(
   val subjects: List<String>,
   val language: String,
   val thumbnailUrl: String,
-  val isRestricted: Boolean = false
+  val isRestricted: Boolean = false,
+  val favoritesCount: Long = 0L,
+  val avgRating: Float? = null,
+  val reviewCount: Int = 0
 )
 
+@Immutable
+data class ArchiveReview(
+  val title: String,
+  val body: String,
+  val reviewer: String,
+  val date: String,
+  val stars: Int
+)
+
+@Immutable
 data class ArchiveFile(
   val name: String,
   val format: String,
@@ -91,7 +116,8 @@ data class ArchiveFile(
   val track: String?,
   val lengthSeconds: Double?,
   val md5: String?,
-  val isPrivate: Boolean = false
+  val isPrivate: Boolean = false,
+  val sha1: String? = null
 ) {
   val isPdf: Boolean
     get() = name.endsWith(".pdf", ignoreCase = true) || format.contains("PDF", ignoreCase = true)
@@ -107,11 +133,7 @@ data class ArchiveFile(
     }
 
   val isVideo: Boolean
-    get() {
-      val lower = name.lowercase()
-      return lower.endsWith(".mp4") || lower.endsWith(".mkv") || lower.endsWith(".webm") ||
-        lower.endsWith(".ogv") || lower.endsWith(".m4v")
-    }
+    get() = com.example.core.FormatUtils.isVideoFileName(name)
 
   val isSubtitle: Boolean
     get() {
@@ -119,10 +141,19 @@ data class ArchiveFile(
       return lower.endsWith(".srt") || lower.endsWith(".vtt")
     }
 
+  val isImage: Boolean
+    get() {
+      val lower = name.lowercase()
+      return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
+        lower.endsWith(".gif") || lower.endsWith(".webp") || lower.endsWith(".bmp") ||
+        format.contains("JPEG", ignoreCase = true) || format.contains("PNG", ignoreCase = true)
+    }
+
   val isStreamableOrReadable: Boolean
-    get() = isPdf || isEpub || isAudio || isVideo
+    get() = isPdf || isEpub || isAudio || isVideo || isImage
 }
 
+@Immutable
 data class ItemMetadata(
   val identifier: String,
   val title: String,
@@ -141,5 +172,9 @@ data class ItemMetadata(
   val files: List<ArchiveFile>,
   val isRestricted: Boolean,
   val isDark: Boolean,
-  val thumbnailUrl: String
+  val thumbnailUrl: String,
+  val favoritesCount: Long? = null,
+  val avgRating: Float? = null,
+  val reviewCount: Int = 0,
+  val reviews: List<ArchiveReview> = emptyList()
 )

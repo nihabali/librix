@@ -1,5 +1,6 @@
 package com.example.core
 
+import java.io.File
 import java.net.URI
 import java.util.Locale
 import kotlin.math.ln
@@ -81,7 +82,57 @@ object FormatUtils {
   }
 
   fun sanitizeFileName(name: String): String {
-    return name.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(120).ifBlank { "archive_file" }
+    val base = name.substringAfterLast('/').substringAfterLast('\\')
+    val sanitized = base
+      .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+      .replace(Regex("\\.{2,}"), "_")
+      .trimStart('.')
+      .take(120)
+    return if (sanitized.isBlank() || sanitized.all { it == '_' || it == '.' || it == '-' }) {
+      "archive_file"
+    } else {
+      sanitized
+    }
+  }
+
+  /**
+   * Returns true only when [host] is archive.org or a valid subdomain of archive.org.
+   */
+  fun isArchiveHost(host: String): Boolean {
+    val normalized = host.trim().lowercase(Locale.US).trimEnd('.')
+    if (normalized.isEmpty() || !normalized.matches(Regex("^[a-z0-9.-]+$"))) return false
+    return normalized == "archive.org" || normalized.endsWith(".archive.org")
+  }
+
+  /**
+   * Returns true only when [raw] is a valid HTTPS URL pointing to archive.org
+   * or a subdomain of archive.org (without userinfo or unexpected ports).
+   */
+  fun isAllowedArchiveDownloadUrl(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return false
+    return runCatching {
+      val uri = URI(trimmed)
+      val scheme = uri.scheme?.lowercase(Locale.US) ?: return@runCatching false
+      if (scheme != "https") return@runCatching false
+      if (uri.userInfo != null) return@runCatching false
+      val port = uri.port
+      if (port != -1 && port != 443) return@runCatching false
+      val host = uri.host ?: return@runCatching false
+      isArchiveHost(host)
+    }.getOrDefault(false)
+  }
+
+  /**
+   * Verifies [file]'s canonical path is strictly inside [baseDir].
+   */
+  fun isFileInsideDirectory(file: File, baseDir: File): Boolean {
+    return runCatching {
+      val baseCanonical = baseDir.canonicalPath
+      val targetCanonical = file.canonicalPath
+      val prefix = if (baseCanonical.endsWith(File.separator)) baseCanonical else baseCanonical + File.separator
+      targetCanonical.startsWith(prefix)
+    }.getOrDefault(false)
   }
 
   fun thumbnailUrlFor(identifier: String): String =
@@ -89,6 +140,60 @@ object FormatUtils {
 
   fun detailsUrlFor(identifier: String): String =
     "https://archive.org/details/$identifier"
+
+  fun formatCompactCount(count: Long): String {
+    return when {
+      count >= 1_000_000L -> String.format(Locale.US, "%.1fM", count / 1_000_000.0)
+      count >= 1_000L -> String.format(Locale.US, "%.1fK", count / 1_000.0)
+      else -> count.toString()
+    }
+  }
+
+  fun formatReviewDate(raw: String): String {
+    val clean = raw.trim()
+    if (clean.length >= 10 && clean[4] == '-' && clean[7] == '-') {
+      return clean.substring(0, 10)
+    }
+    return clean.take(16)
+  }
+
+  /**
+   * Canonical list of supported video file extensions shared across models,
+   * navigation, uploads, and playback engine selection.
+   */
+  val VIDEO_EXTENSIONS: Set<String> = setOf(
+    "mp4", "m4v", "mkv", "webm", "ogv", "avi", "mov",
+    "mpg", "mpeg", "wmv", "flv", "3gp", "ts", "m2ts", "vob"
+  )
+
+  /**
+   * Extensions routed directly to libVLC because Media3 ExoPlayer lacks
+   * reliable built-in decoding (e.g., Theora .ogv, legacy containers).
+   */
+  val VLC_PREFERRED_EXTENSIONS: Set<String> = setOf(
+    "ogv", "avi", "mpg", "mpeg", "wmv", "flv", "vob"
+  )
+
+  fun fileExtensionOf(fileNameOrUrl: String): String {
+    val clean = fileNameOrUrl
+      .substringBefore('#')
+      .substringBefore('?')
+      .substringAfterLast('/')
+      .substringAfterLast('\\')
+    val dot = clean.lastIndexOf('.')
+    if (dot < 0 || dot == clean.lastIndex) return ""
+    return clean.substring(dot + 1).lowercase(Locale.US)
+  }
+
+  fun isVideoFileName(fileNameOrUrl: String): Boolean {
+    val ext = fileExtensionOf(fileNameOrUrl)
+    return ext.isNotEmpty() && ext in VIDEO_EXTENSIONS
+  }
+
+  fun prefersLibVlc(fileNameOrUrl: String): Boolean {
+    val ext = fileExtensionOf(fileNameOrUrl)
+    return ext.isNotEmpty() && ext in VLC_PREFERRED_EXTENSIONS
+  }
 
   fun downloadUrlFor(identifier: String, fileName: String): String {
     val encodedPath = fileName.split("/").joinToString("/") { segment ->
