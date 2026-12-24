@@ -22,7 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -177,6 +177,10 @@ internal fun ItemFilesSheet(
   onSortChange: (String) -> Unit,
   onSaveScroll: (Int, Int) -> Unit,
   onDownload: (ArchiveFile) -> Unit,
+  onPauseDownload: (String) -> Unit = {},
+  onResumeDownload: (String) -> Unit = {},
+  onRetryDownload: (String) -> Unit = {},
+  onCancelDownload: (String) -> Unit = {},
   onOpenOrPlay: (ArchiveFile) -> Unit,
   onMoreActions: (ArchiveFile) -> Unit,
   onClearOpenedMarks: () -> Unit,
@@ -443,12 +447,12 @@ internal fun ItemFilesSheet(
               },
               leadingIcon = {
                 Icon(
-                  imageVector = Icons.Default.MyLocation,
+                  imageVector = Icons.Default.History,
                   contentDescription = null,
                   modifier = Modifier.size(16.dp)
                 )
               },
-              label = { Text("Last opened", maxLines = 1) },
+              label = { Text("Recent", maxLines = 1) },
               modifier = Modifier.testTag("files_sheet_jump_last_btn")
             )
           }
@@ -548,6 +552,10 @@ internal fun ItemFilesSheet(
               isOpened = isOpened,
               isLastOpened = isLastOpened,
               onDownload = { onDownload(file) },
+              onPauseDownload = onPauseDownload,
+              onResumeDownload = onResumeDownload,
+              onRetryDownload = onRetryDownload,
+              onCancelDownload = onCancelDownload,
               onOpenOrPlay = {
                 onSaveScroll(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
                 onOpenOrPlay(file)

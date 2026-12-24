@@ -42,11 +42,17 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Image
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
@@ -82,6 +88,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -686,6 +693,10 @@ fun ItemDetailsScreen(
                 isOpened = isOpened,
                 isLastOpened = isLastOpened,
                 onDownload = { startDownloadWithPermission(file) },
+                onPauseDownload = viewModel::pauseDownload,
+                onResumeDownload = viewModel::resumeDownload,
+                onRetryDownload = viewModel::retryDownload,
+                onCancelDownload = viewModel::cancelDownload,
                 onOpenOrPlay = {
                   viewModel.markFileOpened(file.name)
                   val localFile = localFilesMap[file.name]
@@ -808,6 +819,10 @@ fun ItemDetailsScreen(
             onSortChange = viewModel::updateFilesSheetSort,
             onSaveScroll = viewModel::saveFilesSheetScroll,
             onDownload = { f -> startDownloadWithPermission(f) },
+            onPauseDownload = viewModel::pauseDownload,
+            onResumeDownload = viewModel::resumeDownload,
+            onRetryDownload = viewModel::retryDownload,
+            onCancelDownload = viewModel::cancelDownload,
             onOpenOrPlay = { file ->
               viewModel.markFileOpened(file.name)
               val localFile = localFilesMap[file.name]
@@ -846,6 +861,7 @@ fun ItemDetailsScreen(
           file = file,
           itemThumbnailUrl = meta.thumbnailUrl,
           localFile = localFile,
+          downloadTask = downloadsMap[file.name],
           isDownloaded = isDownloaded,
           canAccessRestricted = fileAccessible,
           isOpened = isOpened,
@@ -861,6 +877,10 @@ fun ItemDetailsScreen(
             }
           },
           onDownload = { startDownloadWithPermission(file) },
+          onPauseDownload = viewModel::pauseDownload,
+          onResumeDownload = viewModel::resumeDownload,
+          onRetryDownload = viewModel::retryDownload,
+          onCancelDownload = viewModel::cancelDownload,
           onOpenDownloads = {
             viewModel.closeFilesSheet()
             onOpenDownloads()
@@ -1110,11 +1130,21 @@ internal fun FileRowCard(
   isOpened: Boolean = false,
   isLastOpened: Boolean = false,
   onDownload: () -> Unit,
+  onPauseDownload: ((String) -> Unit)? = null,
+  onResumeDownload: ((String) -> Unit)? = null,
+  onRetryDownload: ((String) -> Unit)? = null,
+  onCancelDownload: ((String) -> Unit)? = null,
   onOpenOrPlay: () -> Unit,
   onMoreActions: (() -> Unit)? = null
 ) {
   val showLockBadge = file.isPrivate || isRestricted
-  val isDownloaded = downloadTask?.state == DownloadState.COMPLETED.id
+  val dlState = downloadTask?.let { DownloadState.fromId(it.state) }
+  val isDownloaded = dlState == DownloadState.COMPLETED
+  val showInlineDownloadControls = downloadTask != null &&
+    (dlState == DownloadState.DOWNLOADING ||
+      dlState == DownloadState.QUEUED ||
+      dlState == DownloadState.PAUSED ||
+      dlState == DownloadState.FAILED)
   val canPreview = canAccessRestricted && file.isStreamableOrReadable
   val displayName = remember(file.title, file.name) {
     file.title?.takeIf { it.isNotBlank() } ?: file.name.substringAfterLast('/')
@@ -1126,18 +1156,13 @@ internal fun FileRowCard(
   }
 
   val containerColor = when {
-    isLastOpened -> MaterialTheme.colorScheme.surfaceContainerLowest
+    isLastOpened -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
     isOpened -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.72f)
     else -> MaterialTheme.colorScheme.surfaceContainerLow
   }
-  val cardBorder = if (isLastOpened) {
-    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-  } else {
-    null
-  }
   val contentAlpha = when {
-    isLastOpened -> 0.88f
-    isOpened -> 0.64f
+    isLastOpened -> 0.92f
+    isOpened -> 0.65f
     else -> 1f
   }
 
@@ -1148,136 +1173,294 @@ internal fun FileRowCard(
       containerColor = containerColor,
       disabledContainerColor = containerColor
     ),
-    border = cardBorder,
     shape = RoundedCornerShape(14.dp)
   ) {
-    Column(modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        ArchiveFileThumbnail(
-          identifier = identifier,
-          file = file,
-          itemThumbnailUrl = itemThumbnailUrl,
-          localFile = localFile,
-          isOpened = isOpened,
-          isLastOpened = isLastOpened
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(IntrinsicSize.Min)
+    ) {
+      // Sleek Material 3 left accent bar for the most recently opened file (no boxy full border)
+      if (isLastOpened) {
+        Box(
           modifier = Modifier
-            .weight(1f)
-            .alpha(contentAlpha)
-        ) {
-          Text(
-            text = displayName,
-            style = MaterialTheme.typography.titleSmall,
-            color = if (isOpened && !isLastOpened) {
-              MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-              MaterialTheme.colorScheme.onSurface
-            },
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            .padding(start = 5.dp, top = 10.dp, bottom = 10.dp)
+            .width(3.dp)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(50))
+            .background(MaterialTheme.colorScheme.primary)
+        )
+      }
+
+      Column(
+        modifier = Modifier
+          .weight(1f)
+          .padding(
+            start = if (isLastOpened) 8.dp else 10.dp,
+            end = 2.dp,
+            top = 8.dp,
+            bottom = 8.dp
           )
-          Spacer(Modifier.height(2.dp))
-          Text(
-            text = buildString {
-              if (extBadge.isNotBlank()) append(extBadge) else append(file.format)
-              if (file.sizeBytes > 0) append(" • ${FormatUtils.formatBytes(file.sizeBytes)}")
-              file.lengthSeconds?.let { append(" • ${FormatUtils.formatDurationMs((it * 1000).toLong())}") }
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+      ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          ArchiveFileThumbnail(
+            identifier = identifier,
+            file = file,
+            itemThumbnailUrl = itemThumbnailUrl,
+            localFile = localFile,
+            isOpened = isOpened,
+            isLastOpened = isLastOpened
           )
-          if (showLockBadge || isDownloaded || isLastOpened || isOpened) {
-            Spacer(Modifier.height(4.dp))
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-              if (isLastOpened) {
-                FileMiniBadge(
-                  text = "Last opened",
-                  containerColor = MaterialTheme.colorScheme.primaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                  icon = Icons.Default.Visibility
-                )
-              } else if (isOpened) {
-                FileMiniBadge(
-                  text = "Opened",
-                  containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                  contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                  icon = Icons.Default.CheckCircle
-                )
-              }
-              if (isDownloaded) {
-                FileMiniBadge(
-                  text = "Saved",
-                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                  icon = Icons.Default.CheckCircle
-                )
-              }
-              if (showLockBadge) {
-                FileMiniBadge(
-                  text = "Restricted",
-                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                  icon = Icons.Default.Lock
-                )
+          Spacer(Modifier.width(10.dp))
+          Column(
+            modifier = Modifier
+              .weight(1f)
+              .alpha(contentAlpha)
+          ) {
+            Text(
+              text = displayName,
+              style = MaterialTheme.typography.titleSmall,
+              color = if (isOpened && !isLastOpened) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+              } else {
+                MaterialTheme.colorScheme.onSurface
+              },
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+              text = buildString {
+                if (extBadge.isNotBlank()) append(extBadge) else append(file.format)
+                if (file.sizeBytes > 0) append(" • ${FormatUtils.formatBytes(file.sizeBytes)}")
+                file.lengthSeconds?.let { append(" • ${FormatUtils.formatDurationMs((it * 1000).toLong())}") }
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis
+            )
+            if (showLockBadge || isDownloaded || isLastOpened || isOpened) {
+              Spacer(Modifier.height(4.dp))
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+              ) {
+                if (isLastOpened) {
+                  FileMiniBadge(
+                    text = "Recent",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    icon = Icons.Default.History
+                  )
+                } else if (isOpened) {
+                  FileMiniBadge(
+                    text = "Opened",
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                  )
+                }
+                if (isDownloaded) {
+                  FileMiniBadge(
+                    text = "Downloaded",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    icon = Icons.Default.CheckCircle
+                  )
+                }
+                if (showLockBadge) {
+                  FileMiniBadge(
+                    text = "Restricted",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    icon = Icons.Default.Lock
+                  )
+                }
               }
             }
           }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          if (canAccessRestricted) {
-            if (file.isStreamableOrReadable) {
-              IconButton(onClick = onOpenOrPlay) {
-                Icon(
-                  imageVector = when {
-                    file.isPdf || file.isEpub -> Icons.AutoMirrored.Filled.MenuBook
-                    file.isImage -> Icons.Default.Image
-                    else -> Icons.Default.PlayArrow
-                  },
-                  contentDescription = "Open ${file.name}",
-                  modifier = Modifier.size(22.dp)
-                )
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            if (canAccessRestricted) {
+              if (file.isStreamableOrReadable) {
+                IconButton(onClick = onOpenOrPlay) {
+                  Icon(
+                    imageVector = when {
+                      file.isPdf || file.isEpub -> Icons.AutoMirrored.Filled.MenuBook
+                      file.isImage -> Icons.Default.Image
+                      else -> Icons.Default.PlayArrow
+                    },
+                    contentDescription = "Open ${file.name}",
+                    modifier = Modifier.size(22.dp)
+                  )
+                }
+              } else if (!isDownloaded && !showInlineDownloadControls) {
+                IconButton(onClick = onDownload) {
+                  Icon(
+                    imageVector = Icons.Default.Download,
+                    contentDescription = "Download ${file.name}",
+                    modifier = Modifier.size(20.dp)
+                  )
+                }
               }
-            } else if (!isDownloaded) {
-              IconButton(onClick = onDownload) {
+            }
+            if (onMoreActions != null) {
+              IconButton(
+                onClick = onMoreActions,
+                modifier = Modifier.testTag("file_more_btn_${file.name.substringAfterLast('/')}")
+              ) {
                 Icon(
-                  imageVector = Icons.Default.Download,
-                  contentDescription = "Download ${file.name}",
+                  imageVector = Icons.Default.MoreVert,
+                  contentDescription = "More options for ${file.name}",
                   modifier = Modifier.size(20.dp)
                 )
               }
             }
           }
-          if (onMoreActions != null) {
-            IconButton(
-              onClick = onMoreActions,
-              modifier = Modifier.testTag("file_more_btn_${file.name.substringAfterLast('/')}")
-            ) {
-              Icon(
-                imageVector = Icons.Default.MoreVert,
-                contentDescription = "More options for ${file.name}",
-                modifier = Modifier.size(20.dp)
+        }
+
+        // Inline active / paused / failed download strip with essential Pause, Resume, Retry & Cancel controls
+        if (showInlineDownloadControls && downloadTask != null) {
+          val dlTotal = liveStats?.totalBytes?.takeIf { it > 0L } ?: downloadTask.totalBytes
+          val dlDone = liveStats?.downloadedBytes ?: downloadTask.downloadedBytes
+          val dlSpeed = liveStats?.speedBytesPerSec ?: downloadTask.speedBytesPerSec
+          val progress = if (dlTotal > 0L) (dlDone.toFloat() / dlTotal.toFloat()).coerceIn(0f, 1f) else null
+          val statusLabel = when (dlState) {
+            DownloadState.QUEUED -> "Queued…"
+            DownloadState.DOWNLOADING -> buildString {
+              if (progress != null) append("${(progress * 100).toInt()}%")
+              else append("Downloading…")
+              if (dlTotal > 0L) append(" • ${FormatUtils.formatBytes(dlDone)} / ${FormatUtils.formatBytes(dlTotal)}")
+              else if (dlDone > 0L) append(" • ${FormatUtils.formatBytes(dlDone)}")
+              if (dlSpeed > 0L) append(" • ${FormatUtils.formatSpeed(dlSpeed)}")
+            }
+            DownloadState.PAUSED -> buildString {
+              append("Paused")
+              if (dlTotal > 0L) append(" • ${FormatUtils.formatBytes(dlDone)} / ${FormatUtils.formatBytes(dlTotal)}")
+              else if (dlDone > 0L) append(" • ${FormatUtils.formatBytes(dlDone)}")
+            }
+            DownloadState.FAILED -> "Download failed"
+            else -> ""
+          }
+          Spacer(Modifier.height(6.dp))
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(10.dp))
+              .background(
+                if (dlState == DownloadState.FAILED) {
+                  MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+                } else {
+                  MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+                }
               )
+              .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            Column(
+              modifier = Modifier
+                .weight(1f)
+                .padding(vertical = 6.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+              Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (dlState == DownloadState.FAILED) {
+                  MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                  MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+              )
+              if (dlState == DownloadState.DOWNLOADING || dlState == DownloadState.QUEUED) {
+                if (progress != null) {
+                  LinearProgressIndicator(
+                    progress = { progress },
+                    strokeCap = StrokeCap.Round,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .height(4.dp)
+                  )
+                } else {
+                  LinearProgressIndicator(
+                    strokeCap = StrokeCap.Round,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .height(4.dp)
+                  )
+                }
+              } else if (dlState == DownloadState.PAUSED && progress != null) {
+                LinearProgressIndicator(
+                  progress = { progress },
+                  color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                  trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                  strokeCap = StrokeCap.Round,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                )
+              }
+            }
+            when (dlState) {
+              DownloadState.DOWNLOADING, DownloadState.QUEUED -> {
+                if (onPauseDownload != null) {
+                  IconButton(
+                    onClick = { onPauseDownload(downloadTask.id) },
+                    modifier = Modifier.testTag("file_dl_pause_${file.name.substringAfterLast('/')}")
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.Pause,
+                      contentDescription = "Pause download",
+                      modifier = Modifier.size(18.dp)
+                    )
+                  }
+                }
+              }
+              DownloadState.PAUSED -> {
+                if (onResumeDownload != null) {
+                  IconButton(
+                    onClick = { onResumeDownload(downloadTask.id) },
+                    modifier = Modifier.testTag("file_dl_resume_${file.name.substringAfterLast('/')}")
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.PlayArrow,
+                      contentDescription = "Resume download",
+                      modifier = Modifier.size(18.dp)
+                    )
+                  }
+                }
+              }
+              DownloadState.FAILED -> {
+                if (onRetryDownload != null) {
+                  IconButton(
+                    onClick = { onRetryDownload(downloadTask.id) },
+                    modifier = Modifier.testTag("file_dl_retry_${file.name.substringAfterLast('/')}")
+                  ) {
+                    Icon(
+                      imageVector = Icons.Default.Refresh,
+                      contentDescription = "Retry download",
+                      modifier = Modifier.size(18.dp)
+                    )
+                  }
+                }
+              }
+              else -> Unit
+            }
+            if (onCancelDownload != null) {
+              IconButton(
+                onClick = { onCancelDownload(downloadTask.id) },
+                modifier = Modifier.testTag("file_dl_cancel_${file.name.substringAfterLast('/')}")
+              ) {
+                Icon(
+                  imageVector = Icons.Default.Close,
+                  contentDescription = "Cancel download",
+                  modifier = Modifier.size(18.dp)
+                )
+              }
             }
           }
         }
-      }
-      val dlTotal = liveStats?.totalBytes?.takeIf { it > 0L } ?: downloadTask?.totalBytes ?: 0L
-      val dlDone = liveStats?.downloadedBytes ?: downloadTask?.downloadedBytes ?: 0L
-      if (downloadTask != null && downloadTask.state == DownloadState.DOWNLOADING.id && dlTotal > 0) {
-        Spacer(Modifier.height(6.dp))
-        LinearProgressIndicator(
-          progress = { (dlDone.toFloat() / dlTotal.toFloat()).coerceIn(0f, 1f) },
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(end = 10.dp)
-        )
       }
     }
   }

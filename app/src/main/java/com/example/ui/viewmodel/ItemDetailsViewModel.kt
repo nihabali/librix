@@ -227,6 +227,30 @@ class ItemDetailsViewModel(
     }
   }
 
+  fun pauseDownload(taskId: String) {
+    viewModelScope.launch {
+      downloadManager.pauseDownload(taskId)
+    }
+  }
+
+  fun resumeDownload(taskId: String) {
+    viewModelScope.launch {
+      downloadManager.resumeDownload(taskId)
+    }
+  }
+
+  fun retryDownload(taskId: String) {
+    viewModelScope.launch {
+      downloadManager.retryDownload(taskId)
+    }
+  }
+
+  fun cancelDownload(taskId: String) {
+    viewModelScope.launch {
+      downloadManager.cancelDownload(taskId)
+    }
+  }
+
   private fun ItemMetadata.toArchiveItem(): ArchiveItem = ArchiveItem(
     identifier = identifier,
     title = title,

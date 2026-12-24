@@ -34,14 +34,18 @@ import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.Visibility
@@ -77,7 +81,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.core.FormatUtils
+import com.example.database.DownloadTaskEntity
 import com.example.domain.model.ArchiveFile
+import com.example.domain.model.DownloadState
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -258,8 +264,8 @@ internal fun ArchiveFileThumbnail(
         contentAlignment = Alignment.Center
       ) {
         Icon(
-          imageVector = if (isLastOpened) Icons.Default.Visibility else Icons.Default.Check,
-          contentDescription = if (isLastOpened) "Last opened" else "Opened",
+          imageVector = if (isLastOpened) Icons.Default.History else Icons.Default.Check,
+          contentDescription = if (isLastOpened) "Recent" else "Opened",
           tint = if (isLastOpened) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.size(10.dp)
         )
@@ -275,12 +281,17 @@ internal fun FileActionsBottomSheet(
   file: ArchiveFile,
   itemThumbnailUrl: String,
   localFile: File?,
+  downloadTask: DownloadTaskEntity? = null,
   isDownloaded: Boolean,
   canAccessRestricted: Boolean,
   isOpened: Boolean,
   isLastOpened: Boolean,
   onOpenOrPlay: () -> Unit,
   onDownload: () -> Unit,
+  onPauseDownload: ((String) -> Unit)? = null,
+  onResumeDownload: ((String) -> Unit)? = null,
+  onRetryDownload: ((String) -> Unit)? = null,
+  onCancelDownload: ((String) -> Unit)? = null,
   onOpenDownloads: () -> Unit,
   onSaveToCollection: () -> Unit,
   onShareLink: () -> Unit,
@@ -345,9 +356,10 @@ internal fun FileActionsBottomSheet(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
               if (isLastOpened) {
                 FileMiniBadge(
-                  text = "Last opened",
+                  text = "Recent",
                   containerColor = MaterialTheme.colorScheme.primaryContainer,
-                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  icon = Icons.Default.History
                 )
               } else if (isOpened) {
                 FileMiniBadge(
@@ -358,7 +370,7 @@ internal fun FileActionsBottomSheet(
               }
               if (isDownloaded) {
                 FileMiniBadge(
-                  text = "Saved offline",
+                  text = "Downloaded",
                   containerColor = MaterialTheme.colorScheme.secondaryContainer,
                   contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                 )
@@ -394,28 +406,105 @@ internal fun FileActionsBottomSheet(
       }
 
       if (canAccessRestricted) {
-        if (isDownloaded) {
-          FileSheetActionRow(
-            icon = Icons.Default.CheckCircle,
-            title = "Downloaded",
-            subtitle = "View in Downloads manager",
-            onClick = {
-              onDismiss()
-              onOpenDownloads()
-            },
-            testTag = "file_action_open_downloads"
-          )
-        } else {
-          FileSheetActionRow(
-            icon = Icons.Default.Download,
-            title = "Download offline",
-            subtitle = if (file.sizeBytes > 0) FormatUtils.formatBytes(file.sizeBytes) else null,
-            onClick = {
-              onDismiss()
-              onDownload()
-            },
-            testTag = "file_action_download"
-          )
+        val dlState = downloadTask?.let { DownloadState.fromId(it.state) }
+        when {
+          isDownloaded -> {
+            FileSheetActionRow(
+              icon = Icons.Default.CheckCircle,
+              title = "Downloaded",
+              subtitle = "View in Downloads manager",
+              onClick = {
+                onDismiss()
+                onOpenDownloads()
+              },
+              testTag = "file_action_open_downloads"
+            )
+          }
+          downloadTask != null && (dlState == DownloadState.DOWNLOADING || dlState == DownloadState.QUEUED) -> {
+            if (onPauseDownload != null) {
+              FileSheetActionRow(
+                icon = Icons.Default.Pause,
+                title = "Pause download",
+                subtitle = if (dlState == DownloadState.QUEUED) "Queued…" else "Currently downloading",
+                onClick = {
+                  onPauseDownload(downloadTask.id)
+                  onDismiss()
+                },
+                testTag = "file_action_pause_download"
+              )
+            }
+            if (onCancelDownload != null) {
+              FileSheetActionRow(
+                icon = Icons.Default.Close,
+                title = "Cancel download",
+                onClick = {
+                  onCancelDownload(downloadTask.id)
+                  onDismiss()
+                },
+                testTag = "file_action_cancel_download"
+              )
+            }
+          }
+          downloadTask != null && dlState == DownloadState.PAUSED -> {
+            if (onResumeDownload != null) {
+              FileSheetActionRow(
+                icon = Icons.Default.PlayArrow,
+                title = "Resume download",
+                onClick = {
+                  onResumeDownload(downloadTask.id)
+                  onDismiss()
+                },
+                testTag = "file_action_resume_download"
+              )
+            }
+            if (onCancelDownload != null) {
+              FileSheetActionRow(
+                icon = Icons.Default.Close,
+                title = "Cancel download",
+                onClick = {
+                  onCancelDownload(downloadTask.id)
+                  onDismiss()
+                },
+                testTag = "file_action_cancel_download"
+              )
+            }
+          }
+          downloadTask != null && dlState == DownloadState.FAILED -> {
+            if (onRetryDownload != null) {
+              FileSheetActionRow(
+                icon = Icons.Default.Refresh,
+                title = "Retry download",
+                onClick = {
+                  onRetryDownload(downloadTask.id)
+                  onDismiss()
+                },
+                testTag = "file_action_retry_download"
+              )
+            }
+            if (onCancelDownload != null) {
+              FileSheetActionRow(
+                icon = Icons.Default.Close,
+                title = "Cancel download",
+                onClick = {
+                  onCancelDownload(downloadTask.id)
+                  onDismiss()
+                },
+                testTag = "file_action_cancel_download"
+              )
+            }
+          }
+          else -> {
+            FileSheetActionRow(
+              icon = Icons.Default.Download,
+              title = "Download",
+              subtitle = if (file.sizeBytes > 0) FormatUtils.formatBytes(file.sizeBytes) else null,
+              onClick = {
+                onDismiss()
+                onDownload()
+              },
+              testTag = "file_action_download"
+            )
+          }
         }
       }
 
