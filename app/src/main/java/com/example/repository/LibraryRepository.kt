@@ -6,6 +6,7 @@ import com.example.database.BookmarkDao
 import com.example.database.BookmarkEntity
 import com.example.database.CollectionDao
 import com.example.database.CollectionEntity
+import com.example.database.CollectionFileEntity
 import com.example.database.CollectionItemEntity
 import com.example.database.DownloadDao
 import com.example.database.DownloadTaskEntity
@@ -13,10 +14,12 @@ import com.example.database.FavoriteDao
 import com.example.database.FavoriteEntity
 import com.example.database.HistoryDao
 import com.example.database.ListeningProgressEntity
+import com.example.database.OpenedFileEntity
 import com.example.database.ProgressDao
 import com.example.database.ReadingProgressEntity
 import com.example.database.SearchHistoryEntity
 import com.example.database.ViewedHistoryEntity
+import com.example.domain.model.ArchiveFile
 import com.example.domain.model.ArchiveItem
 import com.example.domain.model.CollectionSummary
 import com.example.settings.SettingsDataStore
@@ -46,17 +49,20 @@ class LibraryRepository(
 
   val collections: Flow<List<CollectionSummary>> = combine(
     collectionDao.observeCollections(),
-    collectionDao.observeAllCollectionItems()
-  ) { cols, items ->
-    val grouped = items.groupBy { it.collectionId }
+    collectionDao.observeAllCollectionItems(),
+    collectionDao.observeAllCollectionFiles()
+  ) { cols, items, files ->
+    val groupedItems = items.groupBy { it.collectionId }
+    val groupedFiles = files.groupBy { it.collectionId }
     cols.map { c ->
-      val list = grouped[c.id].orEmpty()
+      val itemList = groupedItems[c.id].orEmpty()
+      val fileList = groupedFiles[c.id].orEmpty()
       CollectionSummary(
         id = c.id,
         name = c.name,
         description = c.description,
-        coverUrl = c.coverUrl ?: list.firstOrNull()?.thumbnailUrl,
-        itemCount = list.size,
+        coverUrl = c.coverUrl ?: itemList.firstOrNull()?.thumbnailUrl ?: fileList.firstOrNull()?.thumbnailUrl,
+        itemCount = itemList.size + fileList.size,
         createdAt = c.createdAt
       )
     }
@@ -73,6 +79,12 @@ class LibraryRepository(
 
   fun observeCollectionItems(collectionId: Long): Flow<List<CollectionItemEntity>> =
     collectionDao.observeItemsInCollection(collectionId)
+
+  fun observeCollectionFiles(collectionId: Long): Flow<List<CollectionFileEntity>> =
+    collectionDao.observeFilesInCollection(collectionId)
+
+  fun observeOpenedFilesForItem(identifier: String): Flow<List<OpenedFileEntity>> =
+    historyDao.observeOpenedFilesForItem(identifier)
 
   suspend fun toggleFavorite(item: ArchiveItem): Boolean {
     val exists = favoriteDao.isFavorite(item.identifier)
@@ -135,6 +147,50 @@ class LibraryRepository(
     orderedIdentifiers.forEachIndexed { idx, id ->
       collectionDao.updateItemOrder(collectionId, id, idx)
     }
+  }
+
+  suspend fun addFileToCollection(
+    collectionId: Long,
+    identifier: String,
+    itemTitle: String,
+    file: ArchiveFile,
+    thumbnailUrl: String
+  ) {
+    collectionDao.upsertCollectionFile(
+      CollectionFileEntity(
+        collectionId = collectionId,
+        identifier = identifier,
+        itemTitle = itemTitle,
+        fileName = file.name,
+        displayTitle = file.title?.takeIf { it.isNotBlank() } ?: file.name.substringAfterLast('/'),
+        format = file.format,
+        sizeBytes = file.sizeBytes,
+        lengthSeconds = file.lengthSeconds,
+        thumbnailUrl = thumbnailUrl
+      )
+    )
+  }
+
+  suspend fun removeFileFromCollection(collectionId: Long, identifier: String, fileName: String) {
+    collectionDao.removeFileFromCollection(collectionId, identifier, fileName)
+  }
+
+  suspend fun markFileOpened(identifier: String, fileName: String) {
+    historyDao.upsertOpenedFile(
+      OpenedFileEntity(
+        identifier = identifier,
+        fileName = fileName,
+        openedAt = System.currentTimeMillis()
+      )
+    )
+  }
+
+  suspend fun markFileUnopened(identifier: String, fileName: String) {
+    historyDao.deleteOpenedFile(identifier, fileName)
+  }
+
+  suspend fun clearOpenedFilesForItem(identifier: String) {
+    historyDao.clearOpenedFilesForItem(identifier)
   }
 
   suspend fun addBookmark(

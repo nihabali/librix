@@ -27,9 +27,16 @@ import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import android.widget.Toast
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.platform.LocalContext
+import com.example.database.CollectionFileEntity
+import com.example.domain.model.ArchiveFile
+import com.example.domain.model.DownloadState
+import java.io.File
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -567,12 +574,23 @@ fun CollectionDetailScreen(
   viewModel: LibraryViewModel,
   onBack: () -> Unit,
   onOpenItem: (String) -> Unit,
+  onOpenSavedFile: ((CollectionFileEntity, File?) -> Unit)? = null,
+  onShareFile: ((String, String) -> Unit)? = null,
   bottomContentPadding: Dp = 16.dp,
   modifier: Modifier = Modifier
 ) {
+  val context = LocalContext.current
   val collection by viewModel.observeCollection(collectionId).collectAsStateWithLifecycle(initialValue = null)
   val items by viewModel.observeCollectionItems(collectionId).collectAsStateWithLifecycle(initialValue = emptyList())
+  val savedFiles by viewModel.observeCollectionFiles(collectionId).collectAsStateWithLifecycle(initialValue = emptyList())
+  val allDownloads by viewModel.allDownloads.collectAsStateWithLifecycle()
   var showEditDialog by remember { mutableStateOf(false) }
+  var selectedFileForInfo by remember { mutableStateOf<CollectionFileEntity?>(null) }
+  var selectedFileForMenu by remember { mutableStateOf<CollectionFileEntity?>(null) }
+
+  val downloadsByKey = remember(allDownloads) {
+    allDownloads.associateBy { "${it.identifier}|${it.fileName}" }
+  }
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -594,11 +612,11 @@ fun CollectionDetailScreen(
       )
     }
   ) { innerPadding ->
-    if (items.isEmpty()) {
+    if (items.isEmpty() && savedFiles.isEmpty()) {
       EmptyStateView(
         icon = Icons.Default.CollectionsBookmark,
         title = "Collection is empty",
-        subtitle = "Open any Internet Archive item and tap Add to Collection.",
+        subtitle = "Open any item or tap the 3-dot menu on a file to save it here.",
         modifier = Modifier
           .padding(innerPadding)
           .padding(bottom = bottomContentPadding)
@@ -620,63 +638,271 @@ fun CollectionDetailScreen(
             )
           }
         }
-        items(
-          count = items.size,
-          key = { items[it].identifier },
-          contentType = { "collection_item_card" }
-        ) { index ->
-          val item = items[index]
-          Card(
-            onClick = { onOpenItem(item.identifier) },
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            shape = RoundedCornerShape(12.dp)
-          ) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-              verticalAlignment = Alignment.CenterVertically
-            ) {
-              ArchiveThumbnail(
-                url = item.thumbnailUrl,
-                mediaType = item.mediaType,
-                contentDescription = item.title,
-                modifier = Modifier
-                  .size(56.dp)
-                  .clip(RoundedCornerShape(8.dp))
+        if (savedFiles.isNotEmpty()) {
+          item(key = "col_saved_files_header") {
+            Text(
+              text = "Saved Files (${savedFiles.size})",
+              style = MaterialTheme.typography.titleMedium,
+              modifier = Modifier.padding(top = 4.dp)
+            )
+          }
+          items(
+            items = savedFiles,
+            key = { "file_${it.identifier}|${it.fileName}" },
+            contentType = { "collection_file_card" }
+          ) { savedFile ->
+            val archiveFile = remember(savedFile) {
+              ArchiveFile(
+                name = savedFile.fileName,
+                format = savedFile.format,
+                sizeBytes = savedFile.sizeBytes,
+                source = "collection",
+                title = savedFile.displayTitle,
+                track = null,
+                lengthSeconds = savedFile.lengthSeconds,
+                md5 = null
               )
-              Spacer(Modifier.width(12.dp))
-              Column(modifier = Modifier.weight(1f)) {
-                Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
-                Text(item.creator, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-              }
-              if (index > 0) {
-                IconButton(onClick = {
-                  val reordered = items.map { it.identifier }.toMutableList()
-                  val moved = reordered.removeAt(index)
-                  reordered.add(index - 1, moved)
-                  viewModel.reorderCollectionItems(collectionId, reordered)
-                }) {
-                  Icon(Icons.Default.ArrowUpward, contentDescription = "Move up")
+            }
+            val dlTask = downloadsByKey["${savedFile.identifier}|${savedFile.fileName}"]
+            val localFile = dlTask
+              ?.takeIf { it.state == DownloadState.COMPLETED.id }
+              ?.let { File(it.localFilePath) }
+              ?.takeIf { it.exists() }
+            Card(
+              onClick = {
+                if (onOpenSavedFile != null && archiveFile.isStreamableOrReadable) {
+                  onOpenSavedFile(savedFile, localFile)
+                } else {
+                  onOpenItem(savedFile.identifier)
+                }
+              },
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+              shape = RoundedCornerShape(12.dp)
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                ArchiveFileThumbnail(
+                  identifier = savedFile.identifier,
+                  file = archiveFile,
+                  itemThumbnailUrl = savedFile.thumbnailUrl,
+                  localFile = localFile
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = savedFile.displayTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                  Text(
+                    text = buildString {
+                      append(savedFile.format)
+                      if (savedFile.sizeBytes > 0) append(" • ${FormatUtils.formatBytes(savedFile.sizeBytes)}")
+                      append(" • ${savedFile.itemTitle}")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                  )
+                }
+                IconButton(onClick = { selectedFileForMenu = savedFile }) {
+                  Icon(Icons.Default.MoreVert, contentDescription = "More options for ${savedFile.displayTitle}")
                 }
               }
-              if (index < items.lastIndex) {
-                IconButton(onClick = {
-                  val reordered = items.map { it.identifier }.toMutableList()
-                  val moved = reordered.removeAt(index)
-                  reordered.add(index + 1, moved)
-                  viewModel.reorderCollectionItems(collectionId, reordered)
-                }) {
-                  Icon(Icons.Default.ArrowDownward, contentDescription = "Move down")
+            }
+          }
+        }
+        if (items.isNotEmpty()) {
+          if (savedFiles.isNotEmpty()) {
+            item(key = "col_saved_items_header") {
+              Text(
+                text = "Saved Items (${items.size})",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 8.dp)
+              )
+            }
+          }
+          items(
+            count = items.size,
+            key = { items[it].identifier },
+            contentType = { "collection_item_card" }
+          ) { index ->
+            val item = items[index]
+            Card(
+              onClick = { onOpenItem(item.identifier) },
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+              shape = RoundedCornerShape(12.dp)
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+              ) {
+                ArchiveThumbnail(
+                  url = item.thumbnailUrl,
+                  mediaType = item.mediaType,
+                  contentDescription = item.title,
+                  modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+                  Text(item.creator, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-              }
-              IconButton(onClick = { viewModel.removeFromCollection(collectionId, item.identifier) }) {
-                Icon(Icons.Default.DeleteOutline, contentDescription = "Remove from collection")
+                if (index > 0) {
+                  IconButton(onClick = {
+                    val reordered = items.map { it.identifier }.toMutableList()
+                    val moved = reordered.removeAt(index)
+                    reordered.add(index - 1, moved)
+                    viewModel.reorderCollectionItems(collectionId, reordered)
+                  }) {
+                    Icon(Icons.Default.ArrowUpward, contentDescription = "Move up")
+                  }
+                }
+                if (index < items.lastIndex) {
+                  IconButton(onClick = {
+                    val reordered = items.map { it.identifier }.toMutableList()
+                    val moved = reordered.removeAt(index)
+                    reordered.add(index + 1, moved)
+                    viewModel.reorderCollectionItems(collectionId, reordered)
+                  }) {
+                    Icon(Icons.Default.ArrowDownward, contentDescription = "Move down")
+                  }
+                }
+                IconButton(onClick = { viewModel.removeFromCollection(collectionId, item.identifier) }) {
+                  Icon(Icons.Default.DeleteOutline, contentDescription = "Remove from collection")
+                }
               }
             }
           }
         }
       }
+    }
+
+    selectedFileForMenu?.let { savedFile ->
+      val archiveFile = ArchiveFile(
+        name = savedFile.fileName,
+        format = savedFile.format,
+        sizeBytes = savedFile.sizeBytes,
+        source = "collection",
+        title = savedFile.displayTitle,
+        track = null,
+        lengthSeconds = savedFile.lengthSeconds,
+        md5 = null
+      )
+      val dlTask = downloadsByKey["${savedFile.identifier}|${savedFile.fileName}"]
+      val localFile = dlTask
+        ?.takeIf { it.state == DownloadState.COMPLETED.id }
+        ?.let { File(it.localFilePath) }
+        ?.takeIf { it.exists() }
+      AlertDialog(
+        onDismissRequest = { selectedFileForMenu = null },
+        title = {
+          Text(
+            text = savedFile.displayTitle,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+          )
+        },
+        text = {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (onOpenSavedFile != null && archiveFile.isStreamableOrReadable) {
+              TextButton(
+                onClick = {
+                  selectedFileForMenu = null
+                  onOpenSavedFile(savedFile, localFile)
+                },
+                modifier = Modifier.fillMaxWidth()
+              ) { Text("Open / Play file", modifier = Modifier.fillMaxWidth()) }
+            }
+            TextButton(
+              onClick = {
+                selectedFileForMenu = null
+                onOpenItem(savedFile.identifier)
+              },
+              modifier = Modifier.fillMaxWidth()
+            ) { Text("Open parent item", modifier = Modifier.fillMaxWidth()) }
+            TextButton(
+              onClick = {
+                selectedFileForMenu = null
+                selectedFileForInfo = savedFile
+              },
+              modifier = Modifier.fillMaxWidth()
+            ) { Text("File info", modifier = Modifier.fillMaxWidth()) }
+            TextButton(
+              onClick = {
+                selectedFileForMenu = null
+                val url = FormatUtils.downloadUrlFor(savedFile.identifier, savedFile.fileName)
+                if (onShareFile != null) onShareFile(savedFile.displayTitle, url)
+                else copyTextWithFeedback(context, "File link", url, "Direct link copied")
+              },
+              modifier = Modifier.fillMaxWidth()
+            ) { Text("Share file link", modifier = Modifier.fillMaxWidth()) }
+            TextButton(
+              onClick = {
+                selectedFileForMenu = null
+                openArchiveFileExternally(context, savedFile.identifier, archiveFile, localFile).onFailure {
+                  Toast.makeText(context, "No compatible app found to open this file.", Toast.LENGTH_SHORT).show()
+                }
+              },
+              modifier = Modifier.fillMaxWidth()
+            ) { Text("Open in another app", modifier = Modifier.fillMaxWidth()) }
+            TextButton(
+              onClick = {
+                selectedFileForMenu = null
+                viewModel.removeFileFromCollection(collectionId, savedFile.identifier, savedFile.fileName)
+              },
+              modifier = Modifier.fillMaxWidth()
+            ) {
+              Text(
+                "Remove from collection",
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.fillMaxWidth()
+              )
+            }
+          }
+        },
+        confirmButton = {
+          TextButton(onClick = { selectedFileForMenu = null }) { Text("Close") }
+        }
+      )
+    }
+
+    selectedFileForInfo?.let { savedFile ->
+      val archiveFile = ArchiveFile(
+        name = savedFile.fileName,
+        format = savedFile.format,
+        sizeBytes = savedFile.sizeBytes,
+        source = "Internet Archive",
+        title = savedFile.displayTitle,
+        track = null,
+        lengthSeconds = savedFile.lengthSeconds,
+        md5 = null
+      )
+      val dlTask = downloadsByKey["${savedFile.identifier}|${savedFile.fileName}"]
+      val isDownloaded = dlTask?.state == DownloadState.COMPLETED.id
+      val url = FormatUtils.downloadUrlFor(savedFile.identifier, savedFile.fileName)
+      FileInfoDialog(
+        identifier = savedFile.identifier,
+        file = archiveFile,
+        isDownloaded = isDownloaded,
+        openedAtMs = null,
+        onCopyLink = { copyTextWithFeedback(context, "File link", url, "Direct link copied") },
+        onShareLink = {
+          if (onShareFile != null) onShareFile(savedFile.displayTitle, url)
+          else copyTextWithFeedback(context, "File link", url, "Direct link copied")
+        },
+        onDismiss = { selectedFileForInfo = null }
+      )
     }
 
     val current = collection

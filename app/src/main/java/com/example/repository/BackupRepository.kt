@@ -8,6 +8,7 @@ import com.example.database.BookmarkDao
 import com.example.database.BookmarkEntity
 import com.example.database.CollectionDao
 import com.example.database.CollectionEntity
+import com.example.database.CollectionFileEntity
 import com.example.database.CollectionItemEntity
 import com.example.database.DownloadDao
 import com.example.database.DownloadTaskEntity
@@ -15,6 +16,7 @@ import com.example.database.FavoriteDao
 import com.example.database.FavoriteEntity
 import com.example.database.HistoryDao
 import com.example.database.ListeningProgressEntity
+import com.example.database.OpenedFileEntity
 import com.example.database.ProgressDao
 import com.example.database.ReadingProgressEntity
 import com.example.database.SearchHistoryEntity
@@ -356,6 +358,46 @@ class BackupRepository(
         )
       }
 
+      // 3b. Saved individual collection files (optional in older backups)
+      val colFileArr = root.optJSONArray("collectionFiles") ?: JSONArray()
+      for (i in 0 until colFileArr.length()) {
+        val o = colFileArr.optJSONObject(i) ?: continue
+        val mappedColId = colIdMap[o.optLong("collectionId", -1L)] ?: continue
+        val identifier = o.optString("identifier")
+        val fileName = o.optString("fileName")
+        if (identifier.isBlank() || fileName.isBlank()) continue
+        collectionDao.upsertCollectionFile(
+          CollectionFileEntity(
+            collectionId = mappedColId,
+            identifier = identifier,
+            itemTitle = o.optString("itemTitle", identifier),
+            fileName = fileName,
+            displayTitle = o.optString("displayTitle", fileName.substringAfterLast('/')),
+            format = o.optString("format", ""),
+            sizeBytes = o.optLong("sizeBytes", 0L),
+            lengthSeconds = if (o.has("lengthSeconds") && !o.isNull("lengthSeconds")) o.optDouble("lengthSeconds") else null,
+            thumbnailUrl = o.optString("thumbnailUrl", ""),
+            addedAt = o.optLong("addedAt", System.currentTimeMillis())
+          )
+        )
+      }
+
+      // 3c. Opened file markers (optional in older backups)
+      val openedFileArr = root.optJSONArray("openedFiles") ?: JSONArray()
+      for (i in 0 until openedFileArr.length()) {
+        val o = openedFileArr.optJSONObject(i) ?: continue
+        val identifier = o.optString("identifier")
+        val fileName = o.optString("fileName")
+        if (identifier.isBlank() || fileName.isBlank()) continue
+        historyDao.upsertOpenedFile(
+          OpenedFileEntity(
+            identifier = identifier,
+            fileName = fileName,
+            openedAt = o.optLong("openedAt", System.currentTimeMillis())
+          )
+        )
+      }
+
       // 4. Bookmarks
       val existingBookmarks = bookmarkDao.getAllSnapshot()
         .map { "${it.identifier}|${it.fileName}|${it.pageOrChapter}" }
@@ -628,6 +670,33 @@ class BackupRepository(
       })
     }
     root.put("collectionItems", colItems)
+
+    val colFiles = JSONArray()
+    collectionDao.getAllCollectionFilesSnapshot().forEach { cf ->
+      colFiles.put(JSONObject().apply {
+        put("collectionId", cf.collectionId)
+        put("identifier", cf.identifier)
+        put("itemTitle", cf.itemTitle)
+        put("fileName", cf.fileName)
+        put("displayTitle", cf.displayTitle)
+        put("format", cf.format)
+        put("sizeBytes", cf.sizeBytes)
+        cf.lengthSeconds?.let { put("lengthSeconds", it) }
+        put("thumbnailUrl", cf.thumbnailUrl)
+        put("addedAt", cf.addedAt)
+      })
+    }
+    root.put("collectionFiles", colFiles)
+
+    val openedFiles = JSONArray()
+    historyDao.getAllOpenedFilesSnapshot().forEach { of ->
+      openedFiles.put(JSONObject().apply {
+        put("identifier", of.identifier)
+        put("fileName", of.fileName)
+        put("openedAt", of.openedAt)
+      })
+    }
+    root.put("openedFiles", openedFiles)
 
     val bms = JSONArray()
     bookmarkDao.getAllSnapshot().forEach { b ->

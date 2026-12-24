@@ -22,8 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,12 +43,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -57,9 +64,13 @@ import com.example.database.DownloadTaskEntity
 import com.example.domain.model.ArchiveFile
 import com.example.download.DownloadLiveStats
 import com.example.ui.components.SheetScrollContainer
+import com.example.ui.viewmodel.FilesSheetUiState
+import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal enum class FileCategoryFilter(val label: String) {
@@ -149,24 +160,59 @@ internal fun filterIndexedFiles(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ItemFilesSheet(
+  identifier: String,
+  itemThumbnailUrl: String,
   files: List<ArchiveFile>,
+  localFilesMap: Map<String, File>,
   downloadsMap: Map<String, DownloadTaskEntity>,
   liveStatsMap: Map<String, DownloadLiveStats>,
+  openedFiles: Map<String, Long>,
+  lastOpenedFileName: String?,
   isRestricted: Boolean,
   canAccessRestricted: Boolean,
   isSignedIn: Boolean,
-  initialQuery: String = "",
+  uiState: FilesSheetUiState,
+  onQueryChange: (String) -> Unit,
+  onCategoryChange: (String) -> Unit,
+  onSortChange: (String) -> Unit,
+  onSaveScroll: (Int, Int) -> Unit,
   onDownload: (ArchiveFile) -> Unit,
   onOpenOrPlay: (ArchiveFile) -> Unit,
+  onMoreActions: (ArchiveFile) -> Unit,
+  onClearOpenedMarks: () -> Unit,
   onDismiss: () -> Unit
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  val listState = rememberLazyListState()
+  val listState = rememberLazyListState(
+    initialFirstVisibleItemIndex = uiState.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = uiState.firstVisibleItemScrollOffset
+  )
+  val scope = rememberCoroutineScope()
 
-  var query by remember(initialQuery) { mutableStateOf(initialQuery) }
-  var selectedCategory by remember { mutableStateOf(FileCategoryFilter.ALL) }
-  var sortOption by remember { mutableStateOf(FileSortOption.NAME_ASC) }
+  val query = uiState.query
+  val selectedCategory = remember(uiState.categoryName) {
+    FileCategoryFilter.entries.firstOrNull { it.name == uiState.categoryName } ?: FileCategoryFilter.ALL
+  }
+  val sortOption = remember(uiState.sortOptionName) {
+    FileSortOption.entries.firstOrNull { it.name == uiState.sortOptionName } ?: FileSortOption.NAME_ASC
+  }
   var showSortMenu by remember { mutableStateOf(false) }
+
+  // Keep scroll position continuously synced to ViewModel so returning from players/readers restores it exactly
+  LaunchedEffect(listState) {
+    snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+      .distinctUntilChanged()
+      .collect { (idx, offset) ->
+        if (idx > 0 || offset > 0) {
+          onSaveScroll(idx, offset)
+        }
+      }
+  }
+  DisposableEffect(listState) {
+    onDispose {
+      onSaveScroll(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+    }
+  }
 
   // Precompute lowercase searchable index & category counts off-main-thread for huge items
   val indexedFiles by produceState(
@@ -225,6 +271,26 @@ internal fun ItemFilesSheet(
     }
   }
 
+  // Restore exact scroll position once filteredFiles finishes computing after returning from reader/player
+  var restoredScrollOnce by remember { mutableStateOf(false) }
+  LaunchedEffect(filteredFiles.size) {
+    if (!restoredScrollOnce &&
+      filteredFiles.isNotEmpty() &&
+      (uiState.firstVisibleItemIndex > 0 || uiState.firstVisibleItemScrollOffset > 0)
+    ) {
+      val targetIdx = uiState.firstVisibleItemIndex.coerceIn(0, filteredFiles.lastIndex)
+      listState.scrollToItem(targetIdx, uiState.firstVisibleItemScrollOffset)
+      restoredScrollOnce = true
+    } else if (filteredFiles.isNotEmpty()) {
+      restoredScrollOnce = true
+    }
+  }
+
+  val lastOpenedIndex = remember(filteredFiles, lastOpenedFileName) {
+    if (lastOpenedFileName.isNullOrBlank()) -1
+    else filteredFiles.indexOfFirst { it.name == lastOpenedFileName }
+  }
+
   ModalBottomSheet(
     onDismissRequest = onDismiss,
     sheetState = sheetState,
@@ -253,7 +319,10 @@ internal fun ItemFilesSheet(
             overflow = TextOverflow.Ellipsis
           )
           Text(
-            text = "Showing ${filteredFiles.size} of ${files.size} files",
+            text = buildString {
+              append("Showing ${filteredFiles.size} of ${files.size} files")
+              if (openedFiles.isNotEmpty()) append(" • ${openedFiles.size} opened")
+            },
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1
@@ -289,7 +358,24 @@ internal fun ItemFilesSheet(
                     }
                   },
                   onClick = {
-                    sortOption = option
+                    onSortChange(option.name)
+                    showSortMenu = false
+                  }
+                )
+              }
+              if (openedFiles.isNotEmpty()) {
+                HorizontalDivider()
+                DropdownMenuItem(
+                  text = { Text("Reset opened marks") },
+                  leadingIcon = {
+                    Icon(
+                      imageVector = Icons.Default.VisibilityOff,
+                      contentDescription = null,
+                      modifier = Modifier.size(18.dp)
+                    )
+                  },
+                  onClick = {
+                    onClearOpenedMarks()
                     showSortMenu = false
                   }
                 )
@@ -312,7 +398,7 @@ internal fun ItemFilesSheet(
       // Search Input
       OutlinedTextField(
         value = query,
-        onValueChange = { query = it },
+        onValueChange = onQueryChange,
         placeholder = { Text("Search ${files.size} files by name or format…") },
         leadingIcon = {
           Icon(
@@ -323,7 +409,7 @@ internal fun ItemFilesSheet(
         },
         trailingIcon = {
           if (query.isNotEmpty()) {
-            IconButton(onClick = { query = "" }) {
+            IconButton(onClick = { onQueryChange("") }) {
               Icon(
                 imageVector = Icons.Default.Close,
                 contentDescription = "Clear search",
@@ -340,13 +426,33 @@ internal fun ItemFilesSheet(
           .testTag("files_sheet_search_input")
       )
 
-      // Category / Format Filter Chips (only categories with > 0 files)
+      // Category / Format Filter Chips + Jump to last opened
       LazyRow(
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
       ) {
+        if (lastOpenedIndex >= 0) {
+          item(key = "file_jump_last_opened") {
+            AssistChip(
+              onClick = {
+                scope.launch {
+                  listState.animateScrollToItem(lastOpenedIndex)
+                }
+              },
+              leadingIcon = {
+                Icon(
+                  imageVector = Icons.Default.MyLocation,
+                  contentDescription = null,
+                  modifier = Modifier.size(16.dp)
+                )
+              },
+              label = { Text("Last opened", maxLines = 1) },
+              modifier = Modifier.testTag("files_sheet_jump_last_btn")
+            )
+          }
+        }
         items(
           items = availableCategoryChips,
           key = { (cat, _) -> "file_cat_${cat.name}" }
@@ -354,7 +460,10 @@ internal fun ItemFilesSheet(
           val selected = selectedCategory == category
           FilterChip(
             selected = selected,
-            onClick = { selectedCategory = if (selected && category != FileCategoryFilter.ALL) FileCategoryFilter.ALL else category },
+            onClick = {
+              val next = if (selected && category != FileCategoryFilter.ALL) FileCategoryFilter.ALL else category
+              onCategoryChange(next.name)
+            },
             leadingIcon = if (selected) {
               {
                 Icon(
@@ -396,8 +505,8 @@ internal fun ItemFilesSheet(
             )
             TextButton(
               onClick = {
-                query = ""
-                selectedCategory = FileCategoryFilter.ALL
+                onQueryChange("")
+                onCategoryChange(FileCategoryFilter.ALL.name)
               }
             ) {
               Text("Reset filters")
@@ -412,8 +521,8 @@ internal fun ItemFilesSheet(
             .fillMaxWidth()
             .testTag("files_sheet_list"),
           contentPadding = PaddingValues(
-            start = 20.dp,
-            end = 20.dp,
+            start = 16.dp,
+            end = 16.dp,
             top = 10.dp,
             bottom = 16.dp
           ),
@@ -425,14 +534,25 @@ internal fun ItemFilesSheet(
             contentType = { "file_row" }
           ) { file ->
             val dlTask = downloadsMap[file.name]
+            val isOpened = openedFiles.containsKey(file.name)
+            val isLastOpened = file.name == lastOpenedFileName
             FileRowCard(
+              identifier = identifier,
+              itemThumbnailUrl = itemThumbnailUrl,
               file = file,
+              localFile = localFilesMap[file.name],
               downloadTask = dlTask,
               liveStats = dlTask?.let { liveStatsMap[it.id] },
               isRestricted = isRestricted,
               canAccessRestricted = canAccessRestricted && (!file.isPrivate || isSignedIn),
+              isOpened = isOpened,
+              isLastOpened = isLastOpened,
               onDownload = { onDownload(file) },
-              onOpenOrPlay = { onOpenOrPlay(file) }
+              onOpenOrPlay = {
+                onSaveScroll(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                onOpenOrPlay(file)
+              },
+              onMoreActions = { onMoreActions(file) }
             )
           }
           item(key = "files_sheet_nav_spacer") {

@@ -149,3 +149,40 @@ data class DownloadTaskEntity(
   val createdAt: Long = System.currentTimeMillis(),
   val updatedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+  tableName = "collection_files",
+  primaryKeys = ["collectionId", "identifier", "fileName"],
+  foreignKeys = [
+    ForeignKey(
+      entity = CollectionEntity::class,
+      parentColumns = ["id"],
+      childColumns = ["collectionId"],
+      onDelete = ForeignKey.CASCADE
+    )
+  ],
+  indices = [Index("collectionId"), Index("identifier")]
+)
+data class CollectionFileEntity(
+  val collectionId: Long,
+  val identifier: String,
+  val itemTitle: String,
+  val fileName: String,
+  val displayTitle: String,
+  val format: String,
+  val sizeBytes: Long,
+  val lengthSeconds: Double? = null,
+  val thumbnailUrl: String,
+  val addedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+  tableName = "opened_files",
+  primaryKeys = ["identifier", "fileName"],
+  indices = [Index("identifier")]
+)
+data class OpenedFileEntity(
+  val identifier: String,
+  val fileName: String,
+  val openedAt: Long = System.currentTimeMillis()
+)

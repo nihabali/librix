@@ -19,7 +19,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+data class FilesSheetUiState(
+  val isOpen: Boolean = false,
+  val query: String = "",
+  val categoryName: String = "ALL",
+  val sortOptionName: String = "NAME_ASC",
+  val firstVisibleItemIndex: Int = 0,
+  val firstVisibleItemScrollOffset: Int = 0
+)
 
 class ItemDetailsViewModel(
   private val identifier: String,
@@ -46,6 +56,17 @@ class ItemDetailsViewModel(
   val itemDownloads: StateFlow<Map<String, DownloadTaskEntity>> = libraryRepository.allDownloads
     .map { list -> list.filter { it.identifier == identifier }.associateBy { it.fileName } }
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+  val openedFiles: StateFlow<Map<String, Long>> = libraryRepository.observeOpenedFilesForItem(identifier)
+    .map { list -> list.associate { it.fileName to it.openedAt } }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+  val lastOpenedFileName: StateFlow<String?> = libraryRepository.observeOpenedFilesForItem(identifier)
+    .map { list -> list.maxByOrNull { it.openedAt }?.fileName }
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+  private val _filesSheetState = MutableStateFlow(FilesSheetUiState())
+  val filesSheetState: StateFlow<FilesSheetUiState> = _filesSheetState.asStateFlow()
 
   init {
     loadMetadata()
@@ -98,6 +119,97 @@ class ItemDetailsViewModel(
     viewModelScope.launch {
       val id = libraryRepository.createCollection(name, description, meta.thumbnailUrl)
       libraryRepository.addItemToCollection(id, meta.toArchiveItem())
+    }
+  }
+
+  fun addFileToCollection(collectionId: Long, file: ArchiveFile) {
+    val meta = (_metadataState.value as? AppResult.Success)?.data ?: return
+    viewModelScope.launch {
+      libraryRepository.addFileToCollection(
+        collectionId = collectionId,
+        identifier = meta.identifier,
+        itemTitle = meta.title,
+        file = file,
+        thumbnailUrl = meta.thumbnailUrl
+      )
+    }
+  }
+
+  fun createCollectionAndAddFile(name: String, description: String, file: ArchiveFile) {
+    val meta = (_metadataState.value as? AppResult.Success)?.data ?: return
+    viewModelScope.launch {
+      val cover = if (file.isImage) {
+        com.example.core.FormatUtils.downloadUrlFor(meta.identifier, file.name)
+      } else {
+        meta.thumbnailUrl
+      }
+      val id = libraryRepository.createCollection(name, description, cover)
+      libraryRepository.addFileToCollection(
+        collectionId = id,
+        identifier = meta.identifier,
+        itemTitle = meta.title,
+        file = file,
+        thumbnailUrl = meta.thumbnailUrl
+      )
+    }
+  }
+
+  fun markFileOpened(fileName: String) {
+    viewModelScope.launch {
+      libraryRepository.markFileOpened(identifier, fileName)
+    }
+  }
+
+  fun markFileUnopened(fileName: String) {
+    viewModelScope.launch {
+      libraryRepository.markFileUnopened(identifier, fileName)
+    }
+  }
+
+  fun clearOpenedFiles() {
+    viewModelScope.launch {
+      libraryRepository.clearOpenedFilesForItem(identifier)
+    }
+  }
+
+  fun openFilesSheet(initialQuery: String) {
+    _filesSheetState.update { current ->
+      if (current.query.isNotEmpty() || initialQuery.isEmpty()) {
+        current.copy(isOpen = true)
+      } else {
+        current.copy(isOpen = true, query = initialQuery, firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 0)
+      }
+    }
+  }
+
+  fun closeFilesSheet() {
+    _filesSheetState.update { it.copy(isOpen = false) }
+  }
+
+  fun updateFilesSheetQuery(query: String) {
+    _filesSheetState.update {
+      if (it.query == query) it else it.copy(query = query, firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 0)
+    }
+  }
+
+  fun updateFilesSheetCategory(categoryName: String) {
+    _filesSheetState.update {
+      if (it.categoryName == categoryName) it else it.copy(categoryName = categoryName, firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 0)
+    }
+  }
+
+  fun updateFilesSheetSort(sortOptionName: String) {
+    _filesSheetState.update {
+      if (it.sortOptionName == sortOptionName) it else it.copy(sortOptionName = sortOptionName, firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 0)
+    }
+  }
+
+  fun saveFilesSheetScroll(firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) {
+    _filesSheetState.update {
+      it.copy(
+        firstVisibleItemIndex = firstVisibleItemIndex,
+        firstVisibleItemScrollOffset = firstVisibleItemScrollOffset
+      )
     }
   }
 

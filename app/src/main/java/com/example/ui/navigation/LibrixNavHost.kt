@@ -704,6 +704,65 @@ fun LibrixAppRoot(
               viewModel = libraryVm,
               onBack = { navController.popBackStack() },
               onOpenItem = { id -> navController.navigate(LibrixRoutes.details(id)) },
+              onOpenSavedFile = { savedFile, localFile ->
+                val archiveFile = com.example.domain.model.ArchiveFile(
+                  name = savedFile.fileName,
+                  format = savedFile.format,
+                  sizeBytes = savedFile.sizeBytes,
+                  source = "collection",
+                  title = savedFile.displayTitle,
+                  track = null,
+                  lengthSeconds = savedFile.lengthSeconds,
+                  md5 = null
+                )
+                when {
+                  archiveFile.isPdf -> navController.navigate(
+                    LibrixRoutes.pdfReader(savedFile.identifier, savedFile.itemTitle, savedFile.fileName, localFile?.absolutePath, savedFile.thumbnailUrl)
+                  )
+                  archiveFile.isEpub -> navController.navigate(
+                    LibrixRoutes.epubReader(savedFile.identifier, savedFile.itemTitle, savedFile.fileName, localFile?.absolutePath, savedFile.thumbnailUrl)
+                  )
+                  archiveFile.isAudio -> {
+                    container.mediaController.playArchiveAudio(
+                      identifier = savedFile.identifier,
+                      itemTitle = savedFile.itemTitle,
+                      creator = savedFile.itemTitle,
+                      thumbnailUrl = savedFile.thumbnailUrl,
+                      audioFiles = listOf(archiveFile),
+                      startFileName = savedFile.fileName,
+                      localFilesMap = if (localFile != null) mapOf(savedFile.fileName to localFile) else emptyMap()
+                    )
+                    navController.navigate(LibrixRoutes.AUDIO_PLAYER)
+                  }
+                  archiveFile.isVideo -> navController.navigate(
+                    LibrixRoutes.videoPlayer(
+                      id = savedFile.identifier,
+                      title = savedFile.itemTitle,
+                      creator = savedFile.itemTitle,
+                      file = savedFile.fileName,
+                      local = localFile?.absolutePath,
+                      thumb = savedFile.thumbnailUrl,
+                      subs = emptyList()
+                    )
+                  )
+                  archiveFile.isImage -> {
+                    previewDownloadTask = DownloadTaskEntity(
+                      id = "col_${savedFile.identifier}_${savedFile.fileName}",
+                      identifier = savedFile.identifier,
+                      itemTitle = savedFile.itemTitle,
+                      fileName = savedFile.fileName,
+                      format = savedFile.format,
+                      downloadUrl = FormatUtils.downloadUrlFor(savedFile.identifier, savedFile.fileName),
+                      localFilePath = localFile?.absolutePath.orEmpty(),
+                      thumbnailUrl = savedFile.thumbnailUrl,
+                      totalBytes = savedFile.sizeBytes,
+                      state = if (localFile != null) com.example.domain.model.DownloadState.COMPLETED.id else ""
+                    )
+                  }
+                  else -> navController.navigate(LibrixRoutes.details(savedFile.identifier))
+                }
+              },
+              onShareFile = { title, url -> shareItem(title, url) },
               bottomContentPadding = subScreenBottomPadding
             )
           }

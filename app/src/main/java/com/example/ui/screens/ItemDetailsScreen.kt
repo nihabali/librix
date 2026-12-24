@@ -41,7 +41,10 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Image
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -77,6 +80,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -125,14 +129,19 @@ fun ItemDetailsScreen(
   val collections by viewModel.collections.collectAsStateWithLifecycle()
   val isSignedIn by viewModel.isSignedIn.collectAsStateWithLifecycle()
   val downloadsMap by viewModel.itemDownloads.collectAsStateWithLifecycle()
+  val openedFiles by viewModel.openedFiles.collectAsStateWithLifecycle()
+  val lastOpenedFileName by viewModel.lastOpenedFileName.collectAsStateWithLifecycle()
+  val filesSheetState by viewModel.filesSheetState.collectAsStateWithLifecycle()
   val liveStatsMap by DownloadRuntimeRegistry.stats.collectAsStateWithLifecycle()
 
   var showCollectionDialog by remember { mutableStateOf(false) }
+  var collectFileTarget by remember { mutableStateOf<ArchiveFile?>(null) }
+  var actionSheetFile by remember { mutableStateOf<ArchiveFile?>(null) }
+  var infoDialogFile by remember { mutableStateOf<ArchiveFile?>(null) }
   var showDownloadPicker by remember { mutableStateOf(false) }
   var showReadPicker by remember { mutableStateOf(false) }
   var previewImageFile by remember { mutableStateOf<ArchiveFile?>(null) }
   var showInlineFileSearch by remember { mutableStateOf(false) }
-  var showFilesSheet by remember { mutableStateOf(false) }
   var showReviewsSheet by remember { mutableStateOf(false) }
   var initialReviewIndex by remember { mutableStateOf<Int?>(null) }
   var fileQuery by remember { mutableStateOf("") }
@@ -382,8 +391,10 @@ fun ItemDetailsScreen(
                               val epub = readableEpubs.firstOrNull()
                               val pdf = readablePdfs.firstOrNull()
                               if (epub != null) {
+                                viewModel.markFileOpened(epub.name)
                                 onOpenEpub(meta.identifier, meta.title, epub.name, localFilesMap[epub.name]?.absolutePath, meta.thumbnailUrl)
                               } else if (pdf != null) {
+                                viewModel.markFileOpened(pdf.name)
                                 onOpenPdf(meta.identifier, meta.title, pdf.name, localFilesMap[pdf.name]?.absolutePath, meta.thumbnailUrl)
                               }
                             } else {
@@ -402,6 +413,7 @@ fun ItemDetailsScreen(
                         Button(
                           onClick = {
                             val firstVideo = videoFiles.first()
+                            viewModel.markFileOpened(firstVideo.name)
                             onWatchVideo(meta, firstVideo, subtitleFiles, localFilesMap[firstVideo.name])
                           },
                           contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
@@ -414,7 +426,11 @@ fun ItemDetailsScreen(
                       }
                       audioFiles.isNotEmpty() -> {
                         Button(
-                          onClick = { onPlayAudio(meta, audioFiles.first(), localFilesMap) },
+                          onClick = {
+                            val firstAudio = audioFiles.first()
+                            viewModel.markFileOpened(firstAudio.name)
+                            onPlayAudio(meta, firstAudio, localFilesMap)
+                          },
                           contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                           modifier = Modifier.weight(primaryWeight).testTag("details_play_audio_btn")
                         ) {
@@ -656,14 +672,22 @@ fun ItemDetailsScreen(
               contentType = { "file_row" }
             ) { file ->
               val dlTask = downloadsMap[file.name]
+              val isOpened = openedFiles.containsKey(file.name)
+              val isLastOpened = file.name == lastOpenedFileName
               FileRowCard(
+                identifier = meta.identifier,
+                itemThumbnailUrl = meta.thumbnailUrl,
                 file = file,
+                localFile = localFilesMap[file.name],
                 downloadTask = dlTask,
                 liveStats = dlTask?.let { liveStatsMap[it.id] },
                 isRestricted = meta.isRestricted || meta.isDark,
                 canAccessRestricted = canAccessRestricted && (!file.isPrivate || isSignedIn),
+                isOpened = isOpened,
+                isLastOpened = isLastOpened,
                 onDownload = { startDownloadWithPermission(file) },
                 onOpenOrPlay = {
+                  viewModel.markFileOpened(file.name)
                   val localFile = localFilesMap[file.name]
                   when {
                     file.isEpub -> onOpenEpub(meta.identifier, meta.title, file.name, localFile?.absolutePath, meta.thumbnailUrl)
@@ -672,7 +696,8 @@ fun ItemDetailsScreen(
                     file.isVideo -> onWatchVideo(meta, file, subtitleFiles, localFile)
                     file.isImage -> previewImageFile = file
                   }
-                }
+                },
+                onMoreActions = { actionSheetFile = file }
               )
             }
 
@@ -695,7 +720,7 @@ fun ItemDetailsScreen(
                   "Browse all ${meta.files.size} files"
                 }
                 OutlinedButton(
-                  onClick = { showFilesSheet = true },
+                  onClick = { viewModel.openFilesSheet(if (showInlineFileSearch) fileQuery else "") },
                   enabled = !inlineFilteringActive || inlineMatches.isNotEmpty(),
                   modifier = Modifier
                     .fillMaxWidth()
@@ -726,6 +751,7 @@ fun ItemDetailsScreen(
                   OutlinedButton(
                     onClick = {
                       showReadPicker = false
+                      viewModel.markFileOpened(f.name)
                       val local = localFilesMap[f.name]?.absolutePath
                       if (f.isEpub) {
                         onOpenEpub(meta.identifier, meta.title, f.name, local, meta.thumbnailUrl)
@@ -762,45 +788,131 @@ fun ItemDetailsScreen(
           )
         }
 
-        // Full Browse Files ModalBottomSheet (fast for 1,000-2,000+ files)
-        if (showFilesSheet) {
+        // Full Browse Files ModalBottomSheet (keeps state & scroll position across file opens!)
+        if (filesSheetState.isOpen) {
           ItemFilesSheet(
+            identifier = meta.identifier,
+            itemThumbnailUrl = meta.thumbnailUrl,
             files = meta.files,
+            localFilesMap = localFilesMap,
             downloadsMap = downloadsMap,
             liveStatsMap = liveStatsMap,
+            openedFiles = openedFiles,
+            lastOpenedFileName = lastOpenedFileName,
             isRestricted = meta.isRestricted || meta.isDark,
             canAccessRestricted = canAccessRestricted,
             isSignedIn = isSignedIn,
-            initialQuery = if (showInlineFileSearch) fileQuery else "",
+            uiState = filesSheetState,
+            onQueryChange = viewModel::updateFilesSheetQuery,
+            onCategoryChange = viewModel::updateFilesSheetCategory,
+            onSortChange = viewModel::updateFilesSheetSort,
+            onSaveScroll = viewModel::saveFilesSheetScroll,
             onDownload = { f -> startDownloadWithPermission(f) },
             onOpenOrPlay = { file ->
+              viewModel.markFileOpened(file.name)
               val localFile = localFilesMap[file.name]
               when {
-                file.isEpub -> {
-                  showFilesSheet = false
-                  onOpenEpub(meta.identifier, meta.title, file.name, localFile?.absolutePath, meta.thumbnailUrl)
-                }
-                file.isPdf -> {
-                  showFilesSheet = false
-                  onOpenPdf(meta.identifier, meta.title, file.name, localFile?.absolutePath, meta.thumbnailUrl)
-                }
-                file.isAudio -> {
-                  showFilesSheet = false
-                  onPlayAudio(meta, file, localFilesMap)
-                }
-                file.isVideo -> {
-                  showFilesSheet = false
-                  onWatchVideo(meta, file, subtitleFiles, localFile)
-                }
-                file.isImage -> {
-                  showFilesSheet = false
-                  previewImageFile = file
-                }
+                file.isEpub -> onOpenEpub(meta.identifier, meta.title, file.name, localFile?.absolutePath, meta.thumbnailUrl)
+                file.isPdf -> onOpenPdf(meta.identifier, meta.title, file.name, localFile?.absolutePath, meta.thumbnailUrl)
+                file.isAudio -> onPlayAudio(meta, file, localFilesMap)
+                file.isVideo -> onWatchVideo(meta, file, subtitleFiles, localFile)
+                file.isImage -> previewImageFile = file
               }
             },
-            onDismiss = { showFilesSheet = false }
+            onMoreActions = { file -> actionSheetFile = file },
+            onClearOpenedMarks = { viewModel.clearOpenedFiles() },
+            onDismiss = { viewModel.closeFilesSheet() }
           )
         }
+      }
+    }
+
+    // 3-dot per-file actions bottom sheet
+    actionSheetFile?.let { file ->
+      val meta = (metaState as? AppResult.Success)?.data
+      if (meta != null) {
+        val sheetLocalFilesMap: Map<String, File> = downloadsMap.mapNotNull { (name, task) ->
+          val f = File(task.localFilePath)
+          if (task.state == DownloadState.COMPLETED.id && f.exists()) name to f else null
+        }.toMap()
+        val sheetSubtitleFiles = meta.files.filter { it.isSubtitle }
+        val localFile = sheetLocalFilesMap[file.name]
+        val isDownloaded = downloadsMap[file.name]?.state == DownloadState.COMPLETED.id
+        val fileAccessible = !meta.isDark && (!meta.isRestricted || isSignedIn) && (!file.isPrivate || isSignedIn)
+        val isOpened = openedFiles.containsKey(file.name)
+        val isLastOpened = file.name == lastOpenedFileName
+        FileActionsBottomSheet(
+          identifier = meta.identifier,
+          file = file,
+          itemThumbnailUrl = meta.thumbnailUrl,
+          localFile = localFile,
+          isDownloaded = isDownloaded,
+          canAccessRestricted = fileAccessible,
+          isOpened = isOpened,
+          isLastOpened = isLastOpened,
+          onOpenOrPlay = {
+            viewModel.markFileOpened(file.name)
+            when {
+              file.isEpub -> onOpenEpub(meta.identifier, meta.title, file.name, localFile?.absolutePath, meta.thumbnailUrl)
+              file.isPdf -> onOpenPdf(meta.identifier, meta.title, file.name, localFile?.absolutePath, meta.thumbnailUrl)
+              file.isAudio -> onPlayAudio(meta, file, sheetLocalFilesMap)
+              file.isVideo -> onWatchVideo(meta, file, sheetSubtitleFiles, localFile)
+              file.isImage -> previewImageFile = file
+            }
+          },
+          onDownload = { startDownloadWithPermission(file) },
+          onOpenDownloads = {
+            viewModel.closeFilesSheet()
+            onOpenDownloads()
+          },
+          onSaveToCollection = { collectFileTarget = file },
+          onShareLink = {
+            onShare(
+              file.title?.takeIf { it.isNotBlank() } ?: file.name.substringAfterLast('/'),
+              FormatUtils.downloadUrlFor(meta.identifier, file.name)
+            )
+          },
+          onOpenInAnotherApp = {
+            openArchiveFileExternally(context, meta.identifier, file, localFile).onFailure {
+              Toast.makeText(context, "No compatible app found to open this file.", Toast.LENGTH_SHORT).show()
+            }
+          },
+          onShowInfo = { infoDialogFile = file },
+          onToggleOpened = {
+            if (isOpened) viewModel.markFileUnopened(file.name)
+            else viewModel.markFileOpened(file.name)
+          },
+          onDismiss = { actionSheetFile = null }
+        )
+      }
+    }
+
+    // Complete file details / info dialog
+    infoDialogFile?.let { file ->
+      val meta = (metaState as? AppResult.Success)?.data
+      if (meta != null) {
+        val isDownloaded = downloadsMap[file.name]?.state == DownloadState.COMPLETED.id
+        FileInfoDialog(
+          identifier = meta.identifier,
+          file = file,
+          isDownloaded = isDownloaded,
+          openedAtMs = openedFiles[file.name],
+          onCopyLink = {
+            copyTextWithFeedback(
+              context,
+              "File link",
+              FormatUtils.downloadUrlFor(meta.identifier, file.name),
+              "Direct link copied"
+            )
+          },
+          onShareLink = {
+            onShare(
+              file.title?.takeIf { it.isNotBlank() } ?: file.name.substringAfterLast('/'),
+              FormatUtils.downloadUrlFor(meta.identifier, file.name)
+            )
+          },
+          onDismiss = { infoDialogFile = null }
+        )
       }
     }
 
@@ -848,15 +960,37 @@ fun ItemDetailsScreen(
 
     if (showCollectionDialog) {
       AddToCollectionDialog(
+        title = "Add to Local Collection",
         collections = collections,
         onDismiss = { showCollectionDialog = false },
         onSelectCollection = { id ->
           viewModel.addToCollection(id)
           showCollectionDialog = false
+          Toast.makeText(context, "Saved item to collection", Toast.LENGTH_SHORT).show()
         },
         onCreateNew = { name, desc ->
           viewModel.createCollectionAndAdd(name, desc)
           showCollectionDialog = false
+          Toast.makeText(context, "Created collection & saved item", Toast.LENGTH_SHORT).show()
+        }
+      )
+    }
+
+    collectFileTarget?.let { targetFile ->
+      AddToCollectionDialog(
+        title = "Save File to Collection",
+        subtitle = targetFile.title?.takeIf { it.isNotBlank() } ?: targetFile.name.substringAfterLast('/'),
+        collections = collections,
+        onDismiss = { collectFileTarget = null },
+        onSelectCollection = { id ->
+          viewModel.addFileToCollection(id, targetFile)
+          collectFileTarget = null
+          Toast.makeText(context, "Saved file to collection", Toast.LENGTH_SHORT).show()
+        },
+        onCreateNew = { name, desc ->
+          viewModel.createCollectionAndAddFile(name, desc, targetFile)
+          collectFileTarget = null
+          Toast.makeText(context, "Created collection & saved file", Toast.LENGTH_SHORT).show()
         }
       )
     }
@@ -962,40 +1096,92 @@ private fun StatBadge(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FileRowCard(
+  identifier: String = "",
+  itemThumbnailUrl: String = "",
   file: ArchiveFile,
+  localFile: File? = null,
   downloadTask: DownloadTaskEntity?,
   liveStats: DownloadLiveStats? = null,
   isRestricted: Boolean,
   canAccessRestricted: Boolean = !isRestricted,
+  isOpened: Boolean = false,
+  isLastOpened: Boolean = false,
   onDownload: () -> Unit,
-  onOpenOrPlay: () -> Unit
+  onOpenOrPlay: () -> Unit,
+  onMoreActions: (() -> Unit)? = null
 ) {
   val showLockBadge = file.isPrivate || isRestricted
+  val isDownloaded = downloadTask?.state == DownloadState.COMPLETED.id
   val canPreview = canAccessRestricted && file.isStreamableOrReadable
+  val displayName = remember(file.title, file.name) {
+    file.title?.takeIf { it.isNotBlank() } ?: file.name.substringAfterLast('/')
+  }
+  val extBadge = remember(file.name, file.format) {
+    val ext = FormatUtils.fileExtensionOf(file.name)
+    if (ext.isNotEmpty() && ext.length <= 5) ext.uppercase(java.util.Locale.US)
+    else file.format.trim().take(8).uppercase(java.util.Locale.US)
+  }
+
+  val containerColor = when {
+    isLastOpened -> MaterialTheme.colorScheme.surfaceContainerLowest
+    isOpened -> MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.72f)
+    else -> MaterialTheme.colorScheme.surfaceContainerLow
+  }
+  val cardBorder = if (isLastOpened) {
+    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+  } else {
+    null
+  }
+  val contentAlpha = when {
+    isLastOpened -> 0.88f
+    isOpened -> 0.64f
+    else -> 1f
+  }
+
   Card(
     onClick = { if (canPreview) onOpenOrPlay() },
     enabled = canPreview,
     colors = CardDefaults.cardColors(
-      containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-      disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+      containerColor = containerColor,
+      disabledContainerColor = containerColor
     ),
-    shape = RoundedCornerShape(12.dp)
+    border = cardBorder,
+    shape = RoundedCornerShape(14.dp)
   ) {
-    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+    Column(modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(modifier = Modifier.weight(1f)) {
+        ArchiveFileThumbnail(
+          identifier = identifier,
+          file = file,
+          itemThumbnailUrl = itemThumbnailUrl,
+          localFile = localFile,
+          isOpened = isOpened,
+          isLastOpened = isLastOpened
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .alpha(contentAlpha)
+        ) {
           Text(
-            text = file.title ?: file.name.substringAfterLast('/'),
+            text = displayName,
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            color = if (isOpened && !isLastOpened) {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+              MaterialTheme.colorScheme.onSurface
+            },
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis
           )
+          Spacer(Modifier.height(2.dp))
           Text(
             text = buildString {
-              append(file.format)
+              if (extBadge.isNotBlank()) append(extBadge) else append(file.format)
               if (file.sizeBytes > 0) append(" • ${FormatUtils.formatBytes(file.sizeBytes)}")
               file.lengthSeconds?.let { append(" • ${FormatUtils.formatDurationMs((it * 1000).toLong())}") }
             },
@@ -1004,56 +1190,80 @@ internal fun FileRowCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
           )
-          if (showLockBadge) {
+          if (showLockBadge || isDownloaded || isLastOpened || isOpened) {
             Spacer(Modifier.height(4.dp))
-            Surface(
-              color = MaterialTheme.colorScheme.secondaryContainer,
-              shape = RoundedCornerShape(6.dp)
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+              verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-              Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-              ) {
-                Icon(
-                  imageVector = Icons.Default.Lock,
-                  contentDescription = "Account or restricted file",
-                  tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                  modifier = Modifier.size(11.dp)
+              if (isLastOpened) {
+                FileMiniBadge(
+                  text = "Last opened",
+                  containerColor = MaterialTheme.colorScheme.primaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                  icon = Icons.Default.Visibility
                 )
-                Text(
-                  text = "Account / Restricted",
-                  style = MaterialTheme.typography.labelSmall,
-                  color = MaterialTheme.colorScheme.onSecondaryContainer,
-                  maxLines = 1
+              } else if (isOpened) {
+                FileMiniBadge(
+                  text = "Opened",
+                  containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                  contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                  icon = Icons.Default.CheckCircle
+                )
+              }
+              if (isDownloaded) {
+                FileMiniBadge(
+                  text = "Saved",
+                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  icon = Icons.Default.CheckCircle
+                )
+              }
+              if (showLockBadge) {
+                FileMiniBadge(
+                  text = "Restricted",
+                  containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                  contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                  icon = Icons.Default.Lock
                 )
               }
             }
           }
         }
-        if (canAccessRestricted) {
-          if (file.isStreamableOrReadable) {
-            IconButton(onClick = onOpenOrPlay) {
-              Icon(
-                imageVector = when {
-                  file.isPdf || file.isEpub -> Icons.AutoMirrored.Filled.MenuBook
-                  file.isImage -> Icons.Default.Image
-                  else -> Icons.Default.PlayArrow
-                },
-                contentDescription = "Open ${file.name}"
-              )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          if (canAccessRestricted) {
+            if (file.isStreamableOrReadable) {
+              IconButton(onClick = onOpenOrPlay) {
+                Icon(
+                  imageVector = when {
+                    file.isPdf || file.isEpub -> Icons.AutoMirrored.Filled.MenuBook
+                    file.isImage -> Icons.Default.Image
+                    else -> Icons.Default.PlayArrow
+                  },
+                  contentDescription = "Open ${file.name}",
+                  modifier = Modifier.size(22.dp)
+                )
+              }
+            } else if (!isDownloaded) {
+              IconButton(onClick = onDownload) {
+                Icon(
+                  imageVector = Icons.Default.Download,
+                  contentDescription = "Download ${file.name}",
+                  modifier = Modifier.size(20.dp)
+                )
+              }
             }
           }
-          if (downloadTask?.state == DownloadState.COMPLETED.id) {
-            Icon(
-              imageVector = Icons.Default.CheckCircle,
-              contentDescription = "Downloaded",
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.padding(horizontal = 12.dp)
-            )
-          } else {
-            IconButton(onClick = onDownload) {
-              Icon(Icons.Default.Download, contentDescription = "Download ${file.name}")
+          if (onMoreActions != null) {
+            IconButton(
+              onClick = onMoreActions,
+              modifier = Modifier.testTag("file_more_btn_${file.name.substringAfterLast('/')}")
+            ) {
+              Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "More options for ${file.name}",
+                modifier = Modifier.size(20.dp)
+              )
             }
           }
         }
@@ -1064,7 +1274,9 @@ internal fun FileRowCard(
         Spacer(Modifier.height(6.dp))
         LinearProgressIndicator(
           progress = { (dlDone.toFloat() / dlTotal.toFloat()).coerceIn(0f, 1f) },
-          modifier = Modifier.fillMaxWidth()
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(end = 10.dp)
         )
       }
     }
@@ -1073,6 +1285,8 @@ internal fun FileRowCard(
 
 @Composable
 internal fun AddToCollectionDialog(
+  title: String = "Add to Local Collection",
+  subtitle: String? = null,
   collections: List<com.example.domain.model.CollectionSummary>,
   onDismiss: () -> Unit,
   onSelectCollection: (Long) -> Unit,
@@ -1083,9 +1297,18 @@ internal fun AddToCollectionDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Add to Local Collection") },
+    title = { Text(title) },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (!subtitle.isNullOrBlank()) {
+          Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+          )
+        }
         if (collections.isNotEmpty()) {
           Text("Existing Collections", style = MaterialTheme.typography.labelLarge)
           collections.forEach { col ->

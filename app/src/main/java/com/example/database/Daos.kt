@@ -68,6 +68,21 @@ interface CollectionDao {
 
   @Query("UPDATE collection_items SET sortOrder = :sortOrder WHERE collectionId = :collectionId AND identifier = :identifier")
   suspend fun updateItemOrder(collectionId: Long, identifier: String, sortOrder: Int)
+
+  @Query("SELECT * FROM collection_files WHERE collectionId = :collectionId ORDER BY addedAt DESC")
+  fun observeFilesInCollection(collectionId: Long): Flow<List<CollectionFileEntity>>
+
+  @Query("SELECT * FROM collection_files ORDER BY addedAt DESC")
+  fun observeAllCollectionFiles(): Flow<List<CollectionFileEntity>>
+
+  @Query("SELECT * FROM collection_files ORDER BY addedAt DESC")
+  suspend fun getAllCollectionFilesSnapshot(): List<CollectionFileEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertCollectionFile(file: CollectionFileEntity)
+
+  @Query("DELETE FROM collection_files WHERE collectionId = :collectionId AND identifier = :identifier AND fileName = :fileName")
+  suspend fun removeFileFromCollection(collectionId: Long, identifier: String, fileName: String)
 }
 
 @Dao
@@ -140,6 +155,21 @@ interface HistoryDao {
 
   @Query("DELETE FROM search_history")
   suspend fun clearSearchHistory()
+
+  @Query("SELECT * FROM opened_files WHERE identifier = :identifier ORDER BY openedAt DESC")
+  fun observeOpenedFilesForItem(identifier: String): Flow<List<OpenedFileEntity>>
+
+  @Query("SELECT * FROM opened_files ORDER BY openedAt DESC")
+  suspend fun getAllOpenedFilesSnapshot(): List<OpenedFileEntity>
+
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  suspend fun upsertOpenedFile(entity: OpenedFileEntity)
+
+  @Query("DELETE FROM opened_files WHERE identifier = :identifier AND fileName = :fileName")
+  suspend fun deleteOpenedFile(identifier: String, fileName: String)
+
+  @Query("DELETE FROM opened_files WHERE identifier = :identifier")
+  suspend fun clearOpenedFilesForItem(identifier: String)
 }
 
 @Dao

@@ -17,9 +17,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     ListeningProgressEntity::class,
     ViewedHistoryEntity::class,
     SearchHistoryEntity::class,
-    DownloadTaskEntity::class
+    DownloadTaskEntity::class,
+    CollectionFileEntity::class,
+    OpenedFileEntity::class
   ],
-  version = 2,
+  version = 3,
   exportSchema = true
 )
 abstract class LibrixDatabase : RoomDatabase() {
@@ -40,16 +42,53 @@ abstract class LibrixDatabase : RoomDatabase() {
       }
     }
 
+    val MIGRATION_2_3 = object : Migration(2, 3) {
+      override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `collection_files` (
+            `collectionId` INTEGER NOT NULL,
+            `identifier` TEXT NOT NULL,
+            `itemTitle` TEXT NOT NULL,
+            `fileName` TEXT NOT NULL,
+            `displayTitle` TEXT NOT NULL,
+            `format` TEXT NOT NULL,
+            `sizeBytes` INTEGER NOT NULL,
+            `lengthSeconds` REAL,
+            `thumbnailUrl` TEXT NOT NULL,
+            `addedAt` INTEGER NOT NULL,
+            PRIMARY KEY(`collectionId`, `identifier`, `fileName`),
+            FOREIGN KEY(`collectionId`) REFERENCES `collections`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+          )
+          """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_files_collectionId` ON `collection_files` (`collectionId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_collection_files_identifier` ON `collection_files` (`identifier`)")
+        db.execSQL(
+          """
+          CREATE TABLE IF NOT EXISTS `opened_files` (
+            `identifier` TEXT NOT NULL,
+            `fileName` TEXT NOT NULL,
+            `openedAt` INTEGER NOT NULL,
+            PRIMARY KEY(`identifier`, `fileName`)
+          )
+          """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_opened_files_identifier` ON `opened_files` (`identifier`)")
+      }
+    }
+
     /**
      * Future schema migration scaffold:
-     * 1. Bump `version` in `@Database(...)` (e.g., 2 -> 3).
-     * 2. Add `val MIGRATION_2_3 = object : Migration(2, 3) { override fun migrate(db: SupportSQLiteDatabase) { ... } }`.
-     * 3. Append `MIGRATION_2_3` to [MIGRATIONS] below.
-     * 4. Build to generate `app/schemas/com.example.database.LibrixDatabase/3.json` and commit it.
+     * 1. Bump `version` in `@Database(...)` (e.g., 3 -> 4).
+     * 2. Add `val MIGRATION_3_4 = object : Migration(3, 4) { override fun migrate(db: SupportSQLiteDatabase) { ... } }`.
+     * 3. Append `MIGRATION_3_4` to [MIGRATIONS] below.
+     * 4. Build to generate `app/schemas/com.example.database.LibrixDatabase/4.json` and commit it.
      * Never enable `fallbackToDestructiveMigration()` so user library data is preserved across upgrades.
      */
     val MIGRATIONS: Array<Migration> = arrayOf(
-      MIGRATION_1_2
+      MIGRATION_1_2,
+      MIGRATION_2_3
     )
 
     @Volatile

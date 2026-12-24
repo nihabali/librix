@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.database.BookmarkEntity
 import com.example.database.CollectionEntity
+import com.example.database.CollectionFileEntity
 import com.example.database.CollectionItemEntity
 import com.example.database.DownloadTaskEntity
 import com.example.database.FavoriteEntity
@@ -45,11 +46,15 @@ class LibraryViewModel(
   val activeDownloads: StateFlow<List<DownloadTaskEntity>> = libraryRepository.activeDownloads
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+  val allDownloads: StateFlow<List<DownloadTaskEntity>> = libraryRepository.allDownloads
+    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
   val completedDownloads: StateFlow<List<DownloadTaskEntity>> = libraryRepository.completedDownloads
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
   fun observeCollection(id: Long): Flow<CollectionEntity?> = libraryRepository.observeCollection(id)
   fun observeCollectionItems(id: Long): Flow<List<CollectionItemEntity>> = libraryRepository.observeCollectionItems(id)
+  fun observeCollectionFiles(id: Long): Flow<List<CollectionFileEntity>> = libraryRepository.observeCollectionFiles(id)
 
   fun createCollection(name: String, description: String) {
     viewModelScope.launch { libraryRepository.createCollection(name, description) }
@@ -69,6 +74,10 @@ class LibraryViewModel(
 
   fun removeFromCollection(collectionId: Long, identifier: String) {
     viewModelScope.launch { libraryRepository.removeItemFromCollection(collectionId, identifier) }
+  }
+
+  fun removeFileFromCollection(collectionId: Long, identifier: String, fileName: String) {
+    viewModelScope.launch { libraryRepository.removeFileFromCollection(collectionId, identifier, fileName) }
   }
 
   fun reorderCollectionItems(collectionId: Long, orderedIdentifiers: List<String>) {
