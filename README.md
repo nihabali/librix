@@ -28,40 +28,44 @@
 
 ## Screenshots
 
-Real device screenshots will be placed in [`docs/images/screenshots/`](docs/images/screenshots/).
-
-<!-- Add real screenshots with matching dimensions to docs/images/screenshots/ and uncomment below:
 <table align="center">
   <tr>
-    <td align="center" width="33%">
-      <img src="docs/images/screenshots/01_home.png" width="240" alt="Home" /><br />
+    <td align="center" width="25%">
+      <img src="docs/images/screenshots/01_home.png" width="200" alt="Home" /><br />
       <sub><b>Home</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/images/screenshots/02_search.png" width="240" alt="Search" /><br />
-      <sub><b>Search & Filters</b></sub>
+    <td align="center" width="25%">
+      <img src="docs/images/screenshots/02_explore.png" width="200" alt="Explore Archive" /><br />
+      <sub><b>Explore Archive</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/images/screenshots/03_item_details.png" width="240" alt="Item Details" /><br />
+    <td align="center" width="25%">
+      <img src="docs/images/screenshots/03_item_details.png" width="200" alt="Item Details" /><br />
       <sub><b>Item Details</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/images/screenshots/04_wayback.png" width="200" alt="Wayback Machine" /><br />
+      <sub><b>Wayback Machine</b></sub>
     </td>
   </tr>
   <tr>
-    <td align="center" width="33%">
-      <img src="docs/images/screenshots/04_audio_player.png" width="240" alt="Audio Player" /><br />
+    <td align="center" width="25%">
+      <img src="docs/images/screenshots/05_audio_player.png" width="200" alt="Audio Player" /><br />
       <sub><b>Audio Player</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/images/screenshots/05_video_player.png" width="240" alt="Video Player" /><br />
+    <td align="center" width="25%">
+      <img src="docs/images/screenshots/06_video_player.png" width="200" alt="Video Player" /><br />
       <sub><b>Video Player</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/images/screenshots/06_downloads.png" width="240" alt="Downloads" /><br />
-      <sub><b>Download Manager</b></sub>
+    <td align="center" width="25%">
+      <img src="docs/images/screenshots/07_library.png" width="200" alt="Personal Library" /><br />
+      <sub><b>Personal Library</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/images/screenshots/08_settings.png" width="200" alt="Settings" /><br />
+      <sub><b>Settings</b></sub>
     </td>
   </tr>
 </table>
--->
 
 ---
 
