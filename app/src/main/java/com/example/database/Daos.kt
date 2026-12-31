@@ -39,6 +39,9 @@ interface CollectionDao {
   @Query("SELECT * FROM collections WHERE id = :id")
   fun observeCollection(id: Long): Flow<CollectionEntity?>
 
+  @Query("SELECT * FROM collections WHERE id = :id LIMIT 1")
+  suspend fun getCollectionById(id: Long): CollectionEntity?
+
   @Insert(onConflict = OnConflictStrategy.REPLACE)
   suspend fun insertCollection(entity: CollectionEntity): Long
 

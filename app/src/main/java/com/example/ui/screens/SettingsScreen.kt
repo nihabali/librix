@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VideoSettings
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -103,6 +104,7 @@ private enum class SettingsCategory(
   SEARCH_PRIVACY("Search & History", Icons.Default.Search),
   NETWORK("Network, DNS & Proxy", Icons.Default.Public),
   DOWNLOADS_STORAGE("Downloads & Storage", Icons.Default.CloudDownload),
+  CLOUD_SYNC("Cloud Sync", Icons.Default.Sync),
   PERFORMANCE("Performance", Icons.Default.Speed),
   UPDATES("App Updates", Icons.Default.SystemUpdate),
   ABOUT("About Librix", Icons.Default.Info)
@@ -115,10 +117,13 @@ fun SettingsScreen(
   onBack: () -> Unit,
   onOpenDownloads: () -> Unit,
   onOpenBackup: () -> Unit,
+  onOpenAccount: () -> Unit = {},
   onOpenExternalUrl: (String) -> Unit,
   modifier: Modifier = Modifier
 ) {
   val prefs by viewModel.preferences.collectAsStateWithLifecycle()
+  val account by viewModel.account.collectAsStateWithLifecycle()
+  val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
   val stats by viewModel.storageStats.collectAsStateWithLifecycle()
   val feedback by viewModel.feedback.collectAsStateWithLifecycle()
   val proxyTestState by viewModel.proxyTestState.collectAsStateWithLifecycle()
@@ -257,6 +262,14 @@ fun SettingsScreen(
             }
           },
           onOpenDownloads = onOpenDownloads
+        )
+
+        SettingsCategory.CLOUD_SYNC -> CloudSyncSettingsContent(
+          prefs = prefs,
+          account = account,
+          isSyncing = isSyncing,
+          viewModel = viewModel,
+          onOpenAccount = onOpenAccount
         )
 
         SettingsCategory.PERFORMANCE -> PerformanceSettingsContent(
@@ -560,6 +573,21 @@ private fun SettingsHubContent(
         )
         GroupDivider()
         GroupedSettingsRow(
+          title = SettingsCategory.CLOUD_SYNC.title,
+          subtitle = if (prefs.autoSyncEnabled) {
+            "Auto Sync On • ${prefs.syncInterval.label} • Encrypted vault"
+          } else {
+            "Auto Sync Off • Encrypted collection vault"
+          },
+          badgeText = if (prefs.autoSyncEnabled) prefs.syncInterval.shortLabel else "Off",
+          icon = SettingsCategory.CLOUD_SYNC.icon,
+          iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+          iconTint = MaterialTheme.colorScheme.onPrimaryContainer,
+          onClick = { onSelectCategory(SettingsCategory.CLOUD_SYNC) },
+          testTag = "settings_cat_cloud_sync"
+        )
+        GroupDivider()
+        GroupedSettingsRow(
           title = "Backup & Restore",
           subtitle = "Save or restore library, bookmarks & settings",
           badgeText = null,
@@ -625,7 +653,7 @@ private fun GroupDivider() {
 }
 
 @Composable
-private fun StatusPillChip(
+internal fun StatusPillChip(
   text: String,
   containerColor: Color,
   contentColor: Color

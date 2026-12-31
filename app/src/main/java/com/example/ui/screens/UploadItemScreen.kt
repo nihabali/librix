@@ -111,6 +111,8 @@ fun UploadItemScreen(
   var showKeyEditor by remember { mutableStateOf(initialKeys == null) }
   var isFetchingKeys by remember { mutableStateOf(false) }
   var keyMessage by remember { mutableStateOf<String?>(null) }
+  var keyMessageIsError by remember { mutableStateOf(false) }
+  var showBrowserImport by remember { mutableStateOf(false) }
 
   var isUploading by remember { mutableStateOf(false) }
   var uploadedBytes by remember { mutableLongStateOf(0L) }
@@ -254,14 +256,18 @@ fun UploadItemScreen(
                   onClick = {
                     isFetchingKeys = true
                     keyMessage = null
+                    keyMessageIsError = false
                     scope.launch {
-                      authManager.tryFetchS3KeysFromSession().fold(
+                      authManager.tryFetchS3KeysFromSession(allowGenerateIfMissing = true).fold(
                         onSuccess = { (a, s) ->
                           accessKey = a
                           secretKey = s
+                          keyMessageIsError = false
                           keyMessage = "S3 keys loaded and encrypted automatically."
+                          showKeyEditor = false
                         },
                         onFailure = { err ->
+                          keyMessageIsError = true
                           keyMessage = err.message ?: "Could not auto-fetch keys."
                         }
                       )
@@ -269,7 +275,9 @@ fun UploadItemScreen(
                     }
                   },
                   enabled = !isFetchingKeys,
-                  modifier = Modifier.weight(1f)
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("s3_auto_fetch_button")
                 ) {
                   if (isFetchingKeys) {
                     CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
@@ -277,15 +285,17 @@ fun UploadItemScreen(
                     Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                   }
                   Spacer(Modifier.width(6.dp))
-                  Text("Auto-Fetch", maxLines = 1)
+                  Text("Auto-Fetch", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
-                  onClick = { onOpenBrowserUrl("https://archive.org/account/s3.php") },
-                  modifier = Modifier.weight(1f)
+                  onClick = { showBrowserImport = true },
+                  modifier = Modifier
+                    .weight(1f)
+                    .testTag("s3_browser_import_button")
                 ) {
                   Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
                   Spacer(Modifier.width(6.dp))
-                  Text("Get Keys", maxLines = 1)
+                  Text("Browser Import", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
               }
 
@@ -315,6 +325,7 @@ fun UploadItemScreen(
               Button(
                 onClick = {
                   authManager.saveS3Keys(accessKey, secretKey)
+                  keyMessageIsError = false
                   keyMessage = "S3 keys saved securely."
                   showKeyEditor = false
                 },
@@ -327,7 +338,11 @@ fun UploadItemScreen(
           }
 
           keyMessage?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            Text(
+              text = it,
+              style = MaterialTheme.typography.bodySmall,
+              color = if (keyMessageIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            )
           }
         }
       }
@@ -572,5 +587,20 @@ fun UploadItemScreen(
 
       Spacer(Modifier.height(24.dp))
     }
+  }
+
+  if (showBrowserImport) {
+    S3KeyBrowserImportDialog(
+      authManager = authManager,
+      onKeysImported = { a, s ->
+        accessKey = a
+        secretKey = s
+        keyMessageIsError = false
+        keyMessage = "S3 keys imported and encrypted automatically."
+        showBrowserImport = false
+        showKeyEditor = false
+      },
+      onDismiss = { showBrowserImport = false }
+    )
   }
 }

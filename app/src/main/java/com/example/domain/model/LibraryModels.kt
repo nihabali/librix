@@ -178,6 +178,19 @@ enum class VideoAspectMode(val id: String, val label: String) {
   }
 }
 
+enum class SyncInterval(val id: String, val label: String, val shortLabel: String, val minutes: Long) {
+  OFF("off", "Changes only", "Changes", 0L),
+  MIN_15("15m", "Every 15 min", "15m", 15L),
+  MIN_30("30m", "Every 30 min", "30m", 30L),
+  HOUR_1("1h", "Every 1 hour", "1h", 60L),
+  HOUR_6("6h", "Every 6 hours", "6h", 360L),
+  DAILY("24h", "Daily", "Daily", 1440L);
+
+  companion object {
+    fun fromId(id: String): SyncInterval = entries.firstOrNull { it.id == id } ?: HOUR_1
+  }
+}
+
 data class AppPreferences(
   val themeMode: ThemeMode = ThemeMode.SYSTEM,
   val dynamicColor: Boolean = false,
@@ -239,7 +252,16 @@ data class AppPreferences(
   val proxyPassword: String = "",
   val autoStartPromptShown: Boolean = false,
   val manualSyncEnabled: Boolean = false,
+  val autoSyncEnabled: Boolean = false,
+  val syncOnAppOpen: Boolean = true,
+  val syncOnChanges: Boolean = true,
+  val syncInterval: SyncInterval = SyncInterval.HOUR_1,
+  val syncWifiOnly: Boolean = false,
+  val syncPublicFavorites: Boolean = true,
+  val syncCustomPassphrase: String = "",
   val lastSyncTimestamp: Long = 0L,
+  val lastSyncSummary: String = "",
+  val lastSyncError: String = "",
   val appIconVariantId: String = "monochrome",
   val dynamicArtworkColors: Boolean = true,
   val imageCacheLimitMb: Int = 150,

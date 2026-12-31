@@ -813,6 +813,7 @@ fun LibrixAppRoot(
               onBack = { navController.popBackStack() },
               onOpenDownloads = { navController.navigate(LibrixRoutes.DOWNLOADS) },
               onOpenBackup = { navController.navigate(LibrixRoutes.BACKUP) },
+              onOpenAccount = { navController.navigate(LibrixRoutes.ACCOUNT) },
               onOpenExternalUrl = { url -> openExternalUrl(url) }
             )
           }

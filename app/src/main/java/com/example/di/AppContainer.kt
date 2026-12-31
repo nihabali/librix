@@ -11,6 +11,8 @@ import com.example.repository.ArchiveRepository
 import com.example.repository.BackupRepository
 import com.example.repository.LibraryRepository
 import com.example.settings.SettingsDataStore
+import com.example.sync.ArchiveVaultSyncManager
+import com.example.sync.CloudSyncCoordinator
 
 class AppContainer(context: Context) {
   val appContext: Context = context.applicationContext
@@ -27,6 +29,18 @@ class AppContainer(context: Context) {
     diskCache = feedCache
   )
 
+  val vaultSyncManager: ArchiveVaultSyncManager = ArchiveVaultSyncManager(
+    context = appContext,
+    okHttpClient = NetworkModule.okHttpClient,
+    authManager = authManager,
+    collectionDao = database.collectionDao(),
+    favoriteDao = database.favoriteDao(),
+    settingsDataStore = settingsDataStore
+  )
+
+  lateinit var cloudSyncCoordinator: CloudSyncCoordinator
+    private set
+
   val libraryRepository: LibraryRepository = LibraryRepository(
     favoriteDao = database.favoriteDao(),
     collectionDao = database.collectionDao(),
@@ -35,8 +49,24 @@ class AppContainer(context: Context) {
     historyDao = database.historyDao(),
     downloadDao = database.downloadDao(),
     archiveRepository = archiveRepository,
-    settingsDataStore = settingsDataStore
+    settingsDataStore = settingsDataStore,
+    vaultSyncManager = vaultSyncManager,
+    onSyncableDataChanged = {
+      if (::cloudSyncCoordinator.isInitialized) {
+        cloudSyncCoordinator.notifyLocalDataChanged()
+      }
+    }
   )
+
+  init {
+    cloudSyncCoordinator = CloudSyncCoordinator(
+      context = appContext,
+      authManager = authManager,
+      settingsDataStore = settingsDataStore,
+      vaultSyncManager = vaultSyncManager,
+      publicFavSyncProvider = { { libraryRepository.syncSupportedAccountFavorites() } }
+    )
+  }
 
   val downloadManager: DownloadManagerController = DownloadManagerController(
     context = appContext,

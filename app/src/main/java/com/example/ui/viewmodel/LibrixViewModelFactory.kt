@@ -43,7 +43,8 @@ class LibrixViewModelFactory(
       modelClass.isAssignableFrom(AccountViewModel::class.java) -> AccountViewModel(
         authManager = container.authManager,
         archiveRepository = container.archiveRepository,
-        libraryRepository = container.libraryRepository
+        libraryRepository = container.libraryRepository,
+        cloudSyncCoordinator = container.cloudSyncCoordinator
       ) as T
       modelClass.isAssignableFrom(BackupViewModel::class.java) -> BackupViewModel(
         backupRepository = container.backupRepository
@@ -51,7 +52,9 @@ class LibrixViewModelFactory(
       modelClass.isAssignableFrom(SettingsViewModel::class.java) -> SettingsViewModel(
         context = container.appContext,
         settingsDataStore = container.settingsDataStore,
-        libraryRepository = container.libraryRepository
+        libraryRepository = container.libraryRepository,
+        authManager = container.authManager,
+        cloudSyncCoordinator = container.cloudSyncCoordinator
       ) as T
       else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
     }

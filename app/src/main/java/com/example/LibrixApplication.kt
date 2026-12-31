@@ -117,6 +117,20 @@ class LibrixApplication : Application(), ImageLoaderFactory {
           NetworkModule.updateCacheLimitMb(this@LibrixApplication, httpMb)
         }
     }
+    appScope.launch {
+      container.settingsDataStore.preferences
+        .map { Triple(it.autoSyncEnabled, it.syncInterval, it.syncWifiOnly) }
+        .distinctUntilChanged()
+        .collect {
+          val latest = container.settingsDataStore.getCurrent()
+          container.cloudSyncCoordinator.applySchedule(latest)
+        }
+    }
+    container.authManager.addAuthStateListener {
+      if (!container.authManager.account.value.isSignedIn) {
+        container.cloudSyncCoordinator.notifyAccountSignedOut()
+      }
+    }
   }
 
   override fun newImageLoader(): ImageLoader {

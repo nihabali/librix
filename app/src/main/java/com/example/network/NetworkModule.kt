@@ -245,11 +245,18 @@ object NetworkModule {
         url.username.isEmpty() &&
         url.password.isEmpty() &&
         FormatUtils.isArchiveHost(url.host)
-      if (isHttpsArchive && request.header("Cookie").isNullOrBlank()) {
-        val cookie = providerRef()?.invoke()?.trim()
-        if (!cookie.isNullOrBlank()) {
-          return chain.proceed(request.newBuilder().header("Cookie", cookie).build())
+      if (isHttpsArchive) {
+        if (request.header("Cookie").isNullOrBlank()) {
+          val cookie = providerRef()?.invoke()?.trim()
+          if (!cookie.isNullOrBlank()) {
+            return chain.proceed(request.newBuilder().header("Cookie", cookie).build())
+          }
         }
+        return chain.proceed(request)
+      }
+      // Never forward Archive.org session cookies off https://*.archive.org:443
+      if (request.header("Cookie") != null) {
+        return chain.proceed(request.newBuilder().removeHeader("Cookie").build())
       }
       return chain.proceed(request)
     }
@@ -284,10 +291,15 @@ object NetworkModule {
 
   private class ArchiveRateLimitInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
-      val request = chain.request().newBuilder()
-        .header("User-Agent", USER_AGENT)
-        .header("Accept", "application/json, */*")
-        .build()
+      val orig = chain.request()
+      val reqBuilder = orig.newBuilder()
+      if (orig.header("User-Agent").isNullOrBlank()) {
+        reqBuilder.header("User-Agent", USER_AGENT)
+      }
+      if (orig.header("Accept").isNullOrBlank()) {
+        reqBuilder.header("Accept", "application/json, */*")
+      }
+      val request = reqBuilder.build()
 
       var response = chain.proceed(request)
       var attempt = 0

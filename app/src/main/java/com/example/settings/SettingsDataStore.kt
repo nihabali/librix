@@ -18,6 +18,7 @@ import com.example.domain.model.ProxyMode
 import com.example.domain.model.ReaderTheme
 import com.example.domain.model.ReadingFontFamily
 import com.example.domain.model.SearchFieldScope
+import com.example.domain.model.SyncInterval
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.UpdateChannel
 import com.example.domain.model.VideoAspectMode
@@ -93,7 +94,16 @@ class SettingsDataStore(private val context: Context) {
     val PROXY_PASSWORD = stringPreferencesKey("proxy_password")
     val AUTO_START_PROMPT_SHOWN = booleanPreferencesKey("auto_start_prompt_shown")
     val MANUAL_SYNC_ENABLED = booleanPreferencesKey("manual_sync_enabled")
+    val AUTO_SYNC_ENABLED = booleanPreferencesKey("auto_sync_enabled")
+    val SYNC_ON_APP_OPEN = booleanPreferencesKey("sync_on_app_open")
+    val SYNC_ON_CHANGES = booleanPreferencesKey("sync_on_changes")
+    val SYNC_INTERVAL = stringPreferencesKey("sync_interval")
+    val SYNC_WIFI_ONLY = booleanPreferencesKey("sync_wifi_only")
+    val SYNC_PUBLIC_FAVORITES = booleanPreferencesKey("sync_public_favorites")
+    val SYNC_CUSTOM_PASSPHRASE = stringPreferencesKey("sync_custom_passphrase")
     val LAST_SYNC_TIMESTAMP = longPreferencesKey("last_sync_timestamp")
+    val LAST_SYNC_SUMMARY = stringPreferencesKey("last_sync_summary")
+    val LAST_SYNC_ERROR = stringPreferencesKey("last_sync_error")
     val APP_ICON_VARIANT = stringPreferencesKey("app_icon_variant")
     val DYNAMIC_ARTWORK_COLORS = booleanPreferencesKey("dynamic_artwork_colors")
     val IMAGE_CACHE_LIMIT_MB = intPreferencesKey("image_cache_limit_mb")
@@ -172,7 +182,16 @@ class SettingsDataStore(private val context: Context) {
       proxyPassword = decryptProxyPassword(p[Keys.PROXY_PASSWORD] ?: ""),
       autoStartPromptShown = p[Keys.AUTO_START_PROMPT_SHOWN] ?: false,
       manualSyncEnabled = p[Keys.MANUAL_SYNC_ENABLED] ?: false,
+      autoSyncEnabled = p[Keys.AUTO_SYNC_ENABLED] ?: false,
+      syncOnAppOpen = p[Keys.SYNC_ON_APP_OPEN] ?: true,
+      syncOnChanges = p[Keys.SYNC_ON_CHANGES] ?: true,
+      syncInterval = SyncInterval.fromId(p[Keys.SYNC_INTERVAL] ?: SyncInterval.HOUR_1.id),
+      syncWifiOnly = p[Keys.SYNC_WIFI_ONLY] ?: false,
+      syncPublicFavorites = p[Keys.SYNC_PUBLIC_FAVORITES] ?: true,
+      syncCustomPassphrase = decryptProxyPassword(p[Keys.SYNC_CUSTOM_PASSPHRASE] ?: ""),
       lastSyncTimestamp = p[Keys.LAST_SYNC_TIMESTAMP] ?: 0L,
+      lastSyncSummary = p[Keys.LAST_SYNC_SUMMARY] ?: "",
+      lastSyncError = p[Keys.LAST_SYNC_ERROR] ?: "",
       appIconVariantId = p[Keys.APP_ICON_VARIANT] ?: "monochrome",
       dynamicArtworkColors = p[Keys.DYNAMIC_ARTWORK_COLORS] ?: true,
       imageCacheLimitMb = (p[Keys.IMAGE_CACHE_LIMIT_MB] ?: 150).coerceIn(32, 1024),
@@ -300,7 +319,21 @@ class SettingsDataStore(private val context: Context) {
   }
   suspend fun setAutoStartPromptShown(shown: Boolean) = edit { it[Keys.AUTO_START_PROMPT_SHOWN] = shown }
   suspend fun setManualSyncEnabled(enabled: Boolean) = edit { it[Keys.MANUAL_SYNC_ENABLED] = enabled }
+  suspend fun setAutoSyncEnabled(enabled: Boolean) = edit { it[Keys.AUTO_SYNC_ENABLED] = enabled }
+  suspend fun setSyncOnAppOpen(enabled: Boolean) = edit { it[Keys.SYNC_ON_APP_OPEN] = enabled }
+  suspend fun setSyncOnChanges(enabled: Boolean) = edit { it[Keys.SYNC_ON_CHANGES] = enabled }
+  suspend fun setSyncInterval(interval: SyncInterval) = edit { it[Keys.SYNC_INTERVAL] = interval.id }
+  suspend fun setSyncWifiOnly(wifiOnly: Boolean) = edit { it[Keys.SYNC_WIFI_ONLY] = wifiOnly }
+  suspend fun setSyncPublicFavorites(enabled: Boolean) = edit { it[Keys.SYNC_PUBLIC_FAVORITES] = enabled }
+  suspend fun setSyncCustomPassphrase(passphrase: String) = edit {
+    it[Keys.SYNC_CUSTOM_PASSPHRASE] = encryptProxyPassword(passphrase.trim())
+  }
   suspend fun setLastSyncTimestamp(ts: Long) = edit { it[Keys.LAST_SYNC_TIMESTAMP] = ts }
+  suspend fun setLastSyncStatus(ts: Long, summary: String, error: String) = edit {
+    if (ts > 0L) it[Keys.LAST_SYNC_TIMESTAMP] = ts
+    it[Keys.LAST_SYNC_SUMMARY] = summary
+    it[Keys.LAST_SYNC_ERROR] = error
+  }
   suspend fun setAppIconVariant(id: String) = edit { it[Keys.APP_ICON_VARIANT] = id }
   suspend fun setDynamicArtworkColors(enabled: Boolean) = edit { it[Keys.DYNAMIC_ARTWORK_COLORS] = enabled }
   suspend fun setImageCacheLimitMb(mb: Int) = edit { it[Keys.IMAGE_CACHE_LIMIT_MB] = mb.coerceIn(32, 1024) }
@@ -405,12 +438,28 @@ class SettingsDataStore(private val context: Context) {
       val keepHighlights = p[Keys.READER_HIGHLIGHTS_JSON]
       val keepAutoStart = p[Keys.AUTO_START_PROMPT_SHOWN]
       val keepManualSync = p[Keys.MANUAL_SYNC_ENABLED]
+      val keepAutoSync = p[Keys.AUTO_SYNC_ENABLED]
+      val keepSyncOpen = p[Keys.SYNC_ON_APP_OPEN]
+      val keepSyncChanges = p[Keys.SYNC_ON_CHANGES]
+      val keepSyncInterval = p[Keys.SYNC_INTERVAL]
+      val keepSyncWifi = p[Keys.SYNC_WIFI_ONLY]
+      val keepSyncPubFavs = p[Keys.SYNC_PUBLIC_FAVORITES]
+      val keepSyncPass = p[Keys.SYNC_CUSTOM_PASSPHRASE]
       val keepLastSync = p[Keys.LAST_SYNC_TIMESTAMP]
+      val keepLastSummary = p[Keys.LAST_SYNC_SUMMARY]
       p.clear()
       if (keepHighlights != null) p[Keys.READER_HIGHLIGHTS_JSON] = keepHighlights
       if (keepAutoStart != null) p[Keys.AUTO_START_PROMPT_SHOWN] = keepAutoStart
       if (keepManualSync != null) p[Keys.MANUAL_SYNC_ENABLED] = keepManualSync
+      if (keepAutoSync != null) p[Keys.AUTO_SYNC_ENABLED] = keepAutoSync
+      if (keepSyncOpen != null) p[Keys.SYNC_ON_APP_OPEN] = keepSyncOpen
+      if (keepSyncChanges != null) p[Keys.SYNC_ON_CHANGES] = keepSyncChanges
+      if (keepSyncInterval != null) p[Keys.SYNC_INTERVAL] = keepSyncInterval
+      if (keepSyncWifi != null) p[Keys.SYNC_WIFI_ONLY] = keepSyncWifi
+      if (keepSyncPubFavs != null) p[Keys.SYNC_PUBLIC_FAVORITES] = keepSyncPubFavs
+      if (keepSyncPass != null) p[Keys.SYNC_CUSTOM_PASSPHRASE] = keepSyncPass
       if (keepLastSync != null) p[Keys.LAST_SYNC_TIMESTAMP] = keepLastSync
+      if (keepLastSummary != null) p[Keys.LAST_SYNC_SUMMARY] = keepLastSummary
     }
   }
 

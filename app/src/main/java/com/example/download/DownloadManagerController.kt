@@ -77,9 +77,14 @@ class DownloadManagerController(
       return existing
     }
 
-    val downloadsDir = File(context.filesDir, "downloads/$identifier").apply { mkdirs() }
+    val rootDownloadsDir = File(context.filesDir, "downloads").apply { mkdirs() }
+    val safeIdDir = FormatUtils.sanitizeFileName(identifier)
+    val downloadsDir = File(rootDownloadsDir, safeIdDir).apply { mkdirs() }
     val safeName = FormatUtils.sanitizeFileName(file.name.substringAfterLast('/'))
     val targetFile = File(downloadsDir, safeName)
+    if (!FormatUtils.isFileInsideDirectory(targetFile, rootDownloadsDir)) {
+      throw IllegalArgumentException("Invalid download destination path.")
+    }
     val taskId = existing?.id ?: "${identifier}_${safeName}".hashCode().toString()
     val url = FormatUtils.downloadUrlFor(identifier, file.name)
 
@@ -177,8 +182,10 @@ class DownloadManagerController(
     }
     workManager.cancelUniqueWork("librix_dl_$taskId")
     val targetFile = File(task.localFilePath)
-    DownloadIntegrityHelper.deletePartArtifacts(targetFile)
-    targetFile.delete()
+    if (isInsideManagedDownloads(targetFile)) {
+      DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+      targetFile.delete()
+    }
     DownloadRuntimeRegistry.remove(taskId)
   }
 
@@ -189,10 +196,19 @@ class DownloadManagerController(
     }
     workManager.cancelUniqueWork("librix_dl_$taskId")
     val targetFile = File(task.localFilePath)
-    DownloadIntegrityHelper.deletePartArtifacts(targetFile)
-    targetFile.delete()
+    if (isInsideManagedDownloads(targetFile)) {
+      DownloadIntegrityHelper.deletePartArtifacts(targetFile)
+      targetFile.delete()
+    }
     DownloadRuntimeRegistry.remove(taskId)
     downloadDao.deleteById(taskId)
+  }
+
+  private fun isInsideManagedDownloads(file: File): Boolean {
+    val internalDir = File(context.filesDir, "downloads")
+    if (FormatUtils.isFileInsideDirectory(file, internalDir)) return true
+    val extDir = context.getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS)
+    return extDir != null && FormatUtils.isFileInsideDirectory(file, extDir)
   }
 
   fun openExternalFile(task: DownloadTaskEntity): Result<Unit> {

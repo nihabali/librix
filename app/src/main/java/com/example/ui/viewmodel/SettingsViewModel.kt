@@ -20,8 +20,12 @@ import com.example.domain.model.ViewMode
 import com.example.network.DnsConfig
 import com.example.network.NetworkModule
 import com.example.network.ProxyConfig
+import com.example.authentication.ArchiveAuthManager
+import com.example.domain.model.SyncInterval
+import com.example.domain.model.UserAccount
 import com.example.repository.LibraryRepository
 import com.example.settings.SettingsDataStore
+import com.example.sync.CloudSyncCoordinator
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -50,11 +54,19 @@ sealed interface ProxyTestState {
 class SettingsViewModel(
   private val context: Context,
   private val settingsDataStore: SettingsDataStore,
-  private val libraryRepository: LibraryRepository
+  private val libraryRepository: LibraryRepository,
+  private val authManager: ArchiveAuthManager? = null,
+  private val cloudSyncCoordinator: CloudSyncCoordinator? = null
 ) : ViewModel() {
 
   val preferences: StateFlow<AppPreferences> = settingsDataStore.preferences
     .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppPreferences())
+
+  val account: StateFlow<UserAccount> = authManager?.account
+    ?: MutableStateFlow(UserAccount()).asStateFlow()
+
+  val isSyncing: StateFlow<Boolean> = cloudSyncCoordinator?.isSyncing
+    ?: MutableStateFlow(false).asStateFlow()
 
   private val _storageStats = MutableStateFlow(StorageStats())
   val storageStats: StateFlow<StorageStats> = _storageStats.asStateFlow()
@@ -181,6 +193,51 @@ class SettingsViewModel(
   fun setDownloadMaxRetries(retries: Int) = viewModelScope.launch { settingsDataStore.setDownloadMaxRetries(retries) }
   fun setDownloadRetryDelaySec(sec: Int) = viewModelScope.launch { settingsDataStore.setDownloadRetryDelaySec(sec) }
   fun setManualSyncEnabled(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setManualSyncEnabled(enabled) }
+  fun setAutoSyncEnabled(enabled: Boolean) = viewModelScope.launch {
+    settingsDataStore.setAutoSyncEnabled(enabled)
+    val updated = settingsDataStore.getCurrent()
+    cloudSyncCoordinator?.applySchedule(updated)
+    if (enabled && account.value.isSignedIn) {
+      _feedback.value = "Auto Sync enabled. Syncing encrypted vault…"
+      runSyncNowInternal()
+    } else if (!enabled) {
+      _feedback.value = "Auto Sync turned off."
+    }
+  }
+  fun setSyncOnAppOpen(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setSyncOnAppOpen(enabled) }
+  fun setSyncOnChanges(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setSyncOnChanges(enabled) }
+  fun setSyncInterval(interval: SyncInterval) = viewModelScope.launch {
+    settingsDataStore.setSyncInterval(interval)
+    cloudSyncCoordinator?.applySchedule(settingsDataStore.getCurrent())
+    _feedback.value = "Sync interval set to ${interval.label}."
+  }
+  fun setSyncWifiOnly(wifiOnly: Boolean) = viewModelScope.launch {
+    settingsDataStore.setSyncWifiOnly(wifiOnly)
+    cloudSyncCoordinator?.applySchedule(settingsDataStore.getCurrent())
+  }
+  fun setSyncPublicFavorites(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setSyncPublicFavorites(enabled) }
+  fun setSyncCustomPassphrase(passphrase: String) = viewModelScope.launch {
+    settingsDataStore.setSyncCustomPassphrase(passphrase)
+    _feedback.value = if (passphrase.isBlank()) {
+      "Custom sync passphrase cleared. Vault uses your private S3 keys."
+    } else {
+      "Custom sync passphrase saved securely."
+    }
+  }
+  fun hasSavedS3Keys(): Boolean = authManager?.getS3Keys() != null
+  fun runSyncNow(forceUpload: Boolean = false) {
+    viewModelScope.launch { runSyncNowInternal(forceUpload) }
+  }
+  private suspend fun runSyncNowInternal(forceUpload: Boolean = false) {
+    val coordinator = cloudSyncCoordinator ?: run {
+      _feedback.value = "Sync service is unavailable."
+      return
+    }
+    coordinator.runSyncNow(forceUpload = forceUpload).fold(
+      onSuccess = { summary -> _feedback.value = "Synced: ${summary.toShortLabel()}" },
+      onFailure = { err -> _feedback.value = err.message ?: "Sync failed." }
+    )
+  }
   fun setDynamicArtworkColors(enabled: Boolean) = viewModelScope.launch { settingsDataStore.setDynamicArtworkColors(enabled) }
   fun setImageCacheLimitMb(mb: Int) = viewModelScope.launch {
     settingsDataStore.setImageCacheLimitMb(mb)

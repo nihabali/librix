@@ -213,6 +213,12 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onResume() {
+    super.onResume()
+    val app = application as? LibrixApplication ?: return
+    app.container.cloudSyncCoordinator.notifyAppOpened()
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)

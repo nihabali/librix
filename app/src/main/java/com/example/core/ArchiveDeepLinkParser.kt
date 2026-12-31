@@ -27,7 +27,13 @@ object ArchiveDeepLinkParser {
         when (segments[0].lowercase()) {
           "details", "download", "stream", "embed" -> {
             val id = segments.getOrNull(1)?.trim().orEmpty()
-            if (id.isNotBlank() && !id.startsWith("@")) {
+            val isSafeId = id.isNotBlank() &&
+              !id.startsWith("@") &&
+              !id.contains("..") &&
+              !id.contains('/') &&
+              !id.contains('\\') &&
+              !id.contains('\u0000')
+            if (isSafeId) {
               ArchiveDeepLink.ItemDetails(id)
             } else null
           }

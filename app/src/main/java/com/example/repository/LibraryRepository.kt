@@ -23,6 +23,7 @@ import com.example.domain.model.ArchiveFile
 import com.example.domain.model.ArchiveItem
 import com.example.domain.model.CollectionSummary
 import com.example.settings.SettingsDataStore
+import com.example.sync.ArchiveVaultSyncManager
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
@@ -34,7 +35,9 @@ class LibraryRepository(
   private val historyDao: HistoryDao,
   private val downloadDao: DownloadDao,
   private val archiveRepository: ArchiveRepository,
-  private val settingsDataStore: SettingsDataStore
+  private val settingsDataStore: SettingsDataStore,
+  private val vaultSyncManager: ArchiveVaultSyncManager? = null,
+  private val onSyncableDataChanged: (() -> Unit)? = null
 ) {
 
   val favorites: Flow<List<FavoriteEntity>> = favoriteDao.observeAll()
@@ -90,6 +93,8 @@ class LibraryRepository(
     val exists = favoriteDao.isFavorite(item.identifier)
     if (exists) {
       favoriteDao.deleteByIdentifier(item.identifier)
+      vaultSyncManager?.markFavoriteDeleted(item.identifier)
+      onSyncableDataChanged?.invoke()
       return false
     } else {
       favoriteDao.upsert(
@@ -103,23 +108,40 @@ class LibraryRepository(
           thumbnailUrl = item.thumbnailUrl
         )
       )
+      vaultSyncManager?.clearFavoriteDeleted(item.identifier)
+      onSyncableDataChanged?.invoke()
       return true
     }
   }
 
   suspend fun createCollection(name: String, description: String = "", coverUrl: String? = null): Long {
     val cleanName = name.trim().ifBlank { "Untitled Collection" }
-    return collectionDao.insertCollection(
+    val id = collectionDao.insertCollection(
       CollectionEntity(name = cleanName, description = description.trim(), coverUrl = coverUrl)
     )
+    vaultSyncManager?.clearCollectionDeleted(cleanName)
+    onSyncableDataChanged?.invoke()
+    return id
   }
 
   suspend fun updateCollection(entity: CollectionEntity) {
-    collectionDao.updateCollection(entity.copy(name = entity.name.trim()))
+    val cleanName = entity.name.trim()
+    val previous = collectionDao.getCollectionById(entity.id)
+    collectionDao.updateCollection(entity.copy(name = cleanName))
+    if (previous != null && !previous.name.equals(cleanName, ignoreCase = true)) {
+      vaultSyncManager?.markCollectionDeleted(previous.name)
+    }
+    vaultSyncManager?.clearCollectionDeleted(cleanName)
+    onSyncableDataChanged?.invoke()
   }
 
   suspend fun deleteCollection(id: Long) {
+    val existing = collectionDao.getCollectionById(id)
     collectionDao.deleteCollection(id)
+    if (existing != null) {
+      vaultSyncManager?.markCollectionDeleted(existing.name)
+    }
+    onSyncableDataChanged?.invoke()
   }
 
   suspend fun addItemToCollection(collectionId: Long, item: ArchiveItem) {
@@ -137,16 +159,26 @@ class LibraryRepository(
         sortOrder = nextOrder
       )
     )
+    collectionDao.getCollectionById(collectionId)?.let { col ->
+      vaultSyncManager?.clearCollectionItemDeleted(col.name, item.identifier)
+    }
+    onSyncableDataChanged?.invoke()
   }
 
   suspend fun removeItemFromCollection(collectionId: Long, identifier: String) {
+    val col = collectionDao.getCollectionById(collectionId)
     collectionDao.removeItemFromCollection(collectionId, identifier)
+    if (col != null) {
+      vaultSyncManager?.markCollectionItemDeleted(col.name, identifier)
+    }
+    onSyncableDataChanged?.invoke()
   }
 
   suspend fun moveCollectionItem(collectionId: Long, orderedIdentifiers: List<String>) {
     orderedIdentifiers.forEachIndexed { idx, id ->
       collectionDao.updateItemOrder(collectionId, id, idx)
     }
+    onSyncableDataChanged?.invoke()
   }
 
   suspend fun addFileToCollection(
@@ -169,10 +201,19 @@ class LibraryRepository(
         thumbnailUrl = thumbnailUrl
       )
     )
+    collectionDao.getCollectionById(collectionId)?.let { col ->
+      vaultSyncManager?.clearCollectionFileDeleted(col.name, identifier, file.name)
+    }
+    onSyncableDataChanged?.invoke()
   }
 
   suspend fun removeFileFromCollection(collectionId: Long, identifier: String, fileName: String) {
+    val col = collectionDao.getCollectionById(collectionId)
     collectionDao.removeFileFromCollection(collectionId, identifier, fileName)
+    if (col != null) {
+      vaultSyncManager?.markCollectionFileDeleted(col.name, identifier, fileName)
+    }
+    onSyncableDataChanged?.invoke()
   }
 
   suspend fun markFileOpened(identifier: String, fileName: String) {

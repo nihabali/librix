@@ -100,39 +100,230 @@ class ArchiveAuthManager(
 
   /**
    * Attempts to retrieve the signed-in user's IAS3 keys from archive.org/account/s3.php
-   * using their active session cookie. Falls back gracefully if manual entry is needed.
+   * using their active session cookie. Supports JSON responses, HTML pages with nested
+   * tags/inputs, and optional first-time generation when no keys exist yet.
    */
-  suspend fun tryFetchS3KeysFromSession(): Result<Pair<String, String>> =
+  suspend fun tryFetchS3KeysFromSession(
+    allowGenerateIfMissing: Boolean = false
+  ): Result<Pair<String, String>> =
     withContext(Dispatchers.IO) {
       val cookie = getEncryptedCookieHeader()
         ?: return@withContext Result.failure(IllegalStateException("Sign in first to load your S3 keys."))
       runCatching {
-        val request = Request.Builder()
+        val browserUa = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+
+        // 1) Try JSON endpoint first
+        val jsonReq = Request.Builder()
           .url("https://archive.org/account/s3.php?output=json")
           .header("Cookie", cookie)
+          .header("Accept", "application/json, text/html, */*")
+          .header("User-Agent", browserUa)
           .build()
-        okHttpClient.newCall(request).execute().use { response ->
+        okHttpClient.newCall(jsonReq).execute().use { response ->
+          val finalPath = response.request.url.encodedPath
+          if (finalPath.contains("/login", ignoreCase = true)) {
+            throw IllegalStateException("Your Internet Archive session expired. Please sign in again.")
+          }
           val raw = response.body?.string().orEmpty()
+          if (response.isSuccessful) {
+            extractS3KeysFromRaw(raw)?.let { (a, s) ->
+              saveS3Keys(a, s)
+              return@withContext Result.success(a to s)
+            }
+          }
+        }
+
+        // 2) Fallback: fetch full HTML page at /account/s3.php
+        val htmlReq = Request.Builder()
+          .url("https://archive.org/account/s3.php")
+          .header("Cookie", cookie)
+          .header("Accept", "text/html, application/xhtml+xml, */*")
+          .header("User-Agent", browserUa)
+          .build()
+        val pageHtml = okHttpClient.newCall(htmlReq).execute().use { response ->
+          val finalPath = response.request.url.encodedPath
+          if (finalPath.contains("/login", ignoreCase = true)) {
+            throw IllegalStateException("Your Internet Archive session expired. Please sign in again.")
+          }
           if (!response.isSuccessful) {
             throw IllegalStateException("Could not load S3 keys automatically (HTTP ${response.code}).")
           }
-          val json = runCatching { JSONObject(raw) }.getOrNull()
-          val access = json?.optString("key")?.takeIf { it.isNotBlank() }
-            ?: json?.optString("access_key")?.takeIf { it.isNotBlank() }
-            ?: Regex("Your S3 access key[^A-Za-z0-9]{0,20}([A-Za-z0-9]{12,})", RegexOption.IGNORE_CASE)
-              .find(raw)?.groupValues?.getOrNull(1)
-          val secret = json?.optString("secret")?.takeIf { it.isNotBlank() }
-            ?: json?.optString("secret_key")?.takeIf { it.isNotBlank() }
-            ?: Regex("Your S3 secret key[^A-Za-z0-9]{0,20}([A-Za-z0-9]{12,})", RegexOption.IGNORE_CASE)
-              .find(raw)?.groupValues?.getOrNull(1)
-          if (access.isNullOrBlank() || secret.isNullOrBlank()) {
-            throw IllegalStateException("Open archive.org/account/s3.php to copy your S3 keys and paste them below.")
-          }
-          saveS3Keys(access, secret)
-          access to secret
+          response.body?.string().orEmpty()
         }
+
+        extractS3KeysFromRaw(pageHtml)?.let { (a, s) ->
+          saveS3Keys(a, s)
+          return@withContext Result.success(a to s)
+        }
+
+        // 3) Optional first-time generation ONLY when page explicitly shows no keys exist yet
+        val hasGeneratePrompt = pageHtml.contains("generate", ignoreCase = true) &&
+          (pageHtml.contains("Generate New Keys", ignoreCase = true) ||
+            pageHtml.contains("create new keys", ignoreCase = true) ||
+            pageHtml.contains("do not have", ignoreCase = true))
+        if (allowGenerateIfMissing && hasGeneratePrompt) {
+          val formBody = FormBody.Builder()
+            .add("generate", "1")
+            .add("confirm", "1")
+          // Preserve hidden fields (e.g. CSRF token) from the s3.php form
+          val hiddenInputRegex = Regex(
+            "<input[^>]*type=[\"']?hidden[\"']?[^>]*>",
+            RegexOption.IGNORE_CASE
+          )
+          val nameRegex = Regex("name=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+          val valRegex = Regex("value=[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
+          hiddenInputRegex.findAll(pageHtml).forEach { match ->
+            val tag = match.value
+            val name = nameRegex.find(tag)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+            val value = valRegex.find(tag)?.groupValues?.getOrNull(1).orEmpty()
+            if (name.isNotBlank() && name != "generate" && name != "confirm") {
+              formBody.add(name, value)
+            }
+          }
+          val genReq = Request.Builder()
+            .url("https://archive.org/account/s3.php")
+            .header("Cookie", cookie)
+            .header("Accept", "application/json, text/html, */*")
+            .header("Origin", "https://archive.org")
+            .header("Referer", "https://archive.org/account/s3.php")
+            .header("User-Agent", browserUa)
+            .post(formBody.build())
+            .build()
+          okHttpClient.newCall(genReq).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (response.isSuccessful) {
+              extractS3KeysFromRaw(raw)?.let { (a, s) ->
+                saveS3Keys(a, s)
+                return@withContext Result.success(a to s)
+              }
+            }
+          }
+        }
+
+        throw IllegalStateException(
+          "Could not read S3 keys automatically. Try \"Browser Import\" to capture them directly from archive.org/account/s3.php."
+        )
       }
     }
+
+  /**
+   * Extracts an Internet Archive S3 (access, secret) key pair from JSON, raw HTML,
+   * or rendered DOM text returned by archive.org/account/s3.php.
+   */
+  fun extractS3KeysFromRaw(raw: String): Pair<String, String>? {
+    if (raw.isBlank()) return null
+
+    // A) Try structured JSON parsing (flat and nested IA response variants)
+    val trimmed = raw.trim()
+    if (trimmed.startsWith("{")) {
+      runCatching { JSONObject(trimmed) }.getOrNull()?.let { root ->
+        extractS3KeysFromJson(root)?.let { return it }
+      }
+    }
+
+    // B) Embedded JSON / JS properties inside HTML
+    val jsonAccess = Regex(
+      "\"(?:s3accesskey|s3_access_key|access_key|accesskey|s3_access)\"\\s*:\\s*\"([A-Za-z0-9]{10,64})\"",
+      RegexOption.IGNORE_CASE
+    ).find(raw)?.groupValues?.getOrNull(1)
+    val jsonSecret = Regex(
+      "\"(?:s3secretkey|s3_secret_key|secret_key|secretkey|s3_secret)\"\\s*:\\s*\"([A-Za-z0-9]{10,64})\"",
+      RegexOption.IGNORE_CASE
+    ).find(raw)?.groupValues?.getOrNull(1)
+    if (isValidS3KeyToken(jsonAccess) && isValidS3KeyToken(jsonSecret)) {
+      return requireNotNull(jsonAccess) to requireNotNull(jsonSecret)
+    }
+
+    // C) HTML <input> value attributes
+    val inputAccess = Regex(
+      "<input[^>]*name=[\"'][^\"']*access[^\"']*[\"'][^>]*value=[\"']([A-Za-z0-9]{10,64})[\"']",
+      RegexOption.IGNORE_CASE
+    ).find(raw)?.groupValues?.getOrNull(1)
+      ?: Regex(
+        "<input[^>]*value=[\"']([A-Za-z0-9]{10,64})[\"'][^>]*name=[\"'][^\"']*access[^\"']*[\"']",
+        RegexOption.IGNORE_CASE
+      ).find(raw)?.groupValues?.getOrNull(1)
+    val inputSecret = Regex(
+      "<input[^>]*name=[\"'][^\"']*secret[^\"']*[\"'][^>]*value=[\"']([A-Za-z0-9]{10,64})[\"']",
+      RegexOption.IGNORE_CASE
+    ).find(raw)?.groupValues?.getOrNull(1)
+      ?: Regex(
+        "<input[^>]*value=[\"']([A-Za-z0-9]{10,64})[\"'][^>]*name=[\"'][^\"']*secret[^\"']*[\"']",
+        RegexOption.IGNORE_CASE
+      ).find(raw)?.groupValues?.getOrNull(1)
+    if (isValidS3KeyToken(inputAccess) && isValidS3KeyToken(inputSecret)) {
+      return requireNotNull(inputAccess) to requireNotNull(inputSecret)
+    }
+
+    // D) Strip HTML tags cleanly so patterns match across <strong>, <code>, <span>, <td>, etc.
+    val stripped = raw
+      .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
+      .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+      .replace(Regex("<[^>]+>"), " ")
+      .replace("&nbsp;", " ")
+      .replace("&#160;", " ")
+      .replace(Regex("\\s+"), " ")
+
+    val textAccess = Regex(
+      "(?:Your\\s+)?S3\\s+access\\s+key\\s*[:\\-]?\\s*([A-Za-z0-9]{10,64})",
+      RegexOption.IGNORE_CASE
+    ).find(stripped)?.groupValues?.getOrNull(1)
+      ?: Regex(
+        "Access\\s+key\\s*[:\\-]\\s*([A-Za-z0-9]{10,64})",
+        RegexOption.IGNORE_CASE
+      ).find(stripped)?.groupValues?.getOrNull(1)
+    val textSecret = Regex(
+      "(?:Your\\s+)?S3\\s+secret\\s+key\\s*[:\\-]?\\s*([A-Za-z0-9]{10,64})",
+      RegexOption.IGNORE_CASE
+    ).find(stripped)?.groupValues?.getOrNull(1)
+      ?: Regex(
+        "Secret\\s+key\\s*[:\\-]\\s*([A-Za-z0-9]{10,64})",
+        RegexOption.IGNORE_CASE
+      ).find(stripped)?.groupValues?.getOrNull(1)
+
+    if (isValidS3KeyToken(textAccess) && isValidS3KeyToken(textSecret)) {
+      return requireNotNull(textAccess) to requireNotNull(textSecret)
+    }
+
+    return null
+  }
+
+  private fun extractS3KeysFromJson(obj: JSONObject): Pair<String, String>? {
+    val accessKeys = listOf("s3accesskey", "s3_access_key", "access_key", "accesskey", "access", "key")
+    val secretKeys = listOf("s3secretkey", "s3_secret_key", "secret_key", "secretkey", "secret")
+
+    fun pickString(target: JSONObject, names: List<String>): String? {
+      names.forEach { n ->
+        val raw = target.opt(n)
+        if (raw is String && isValidS3KeyToken(raw.trim())) {
+          return raw.trim()
+        }
+      }
+      return null
+    }
+
+    val directA = pickString(obj, accessKeys)
+    val directS = pickString(obj, secretKeys)
+    if (directA != null && directS != null) {
+      return directA to directS
+    }
+
+    listOf("key", "s3", "value", "values", "data", "keys").forEach { nestedName ->
+      val nested = obj.optJSONObject(nestedName) ?: return@forEach
+      extractS3KeysFromJson(nested)?.let { return it }
+    }
+    return null
+  }
+
+  private fun isValidS3KeyToken(candidate: String?): Boolean {
+    if (candidate.isNullOrBlank()) return false
+    val c = candidate.trim()
+    if (c.length !in 10..64) return false
+    if (!c.all { it.isLetterOrDigit() }) return false
+    // Avoid matching generic English labels
+    val lower = c.lowercase()
+    return lower !in setOf("youraccesskey", "yoursecretkey", "s3accesskey", "s3secretkey")
+  }
 
   /**
    * Authenticates against Internet Archive's official xauthn API (used by official IA clients)

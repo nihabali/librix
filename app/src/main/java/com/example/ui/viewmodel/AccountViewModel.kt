@@ -14,6 +14,7 @@ import com.example.domain.model.CollectionSummary
 import com.example.domain.model.UserAccount
 import com.example.repository.ArchiveRepository
 import com.example.repository.LibraryRepository
+import com.example.sync.CloudSyncCoordinator
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -34,7 +35,8 @@ data class AccountUiState(
 class AccountViewModel(
   private val authManager: ArchiveAuthManager,
   private val archiveRepository: ArchiveRepository,
-  private val libraryRepository: LibraryRepository
+  private val libraryRepository: LibraryRepository,
+  private val cloudSyncCoordinator: CloudSyncCoordinator? = null
 ) : ViewModel() {
 
   val account: StateFlow<UserAccount> = authManager.account
@@ -75,10 +77,11 @@ class AccountViewModel(
           _uiState.update {
             it.copy(
               isSigningIn = false,
-              statusMessage = "Signed in as ${acct.screenName.ifBlank { email }}"
+              statusMessage = "Signed in as ${acct.screenName.ifBlank { email }}. Checking encrypted cloud vault…"
             )
           }
           refreshAccountContent()
+          cloudSyncCoordinator?.notifyAccountSignedIn()
         },
         onFailure = { err ->
           _uiState.update {
@@ -99,10 +102,11 @@ class AccountViewModel(
         _uiState.update {
           it.copy(
             errorMessage = null,
-            statusMessage = "Signed in as ${acct.screenName}"
+            statusMessage = "Signed in as ${acct.screenName}. Checking encrypted cloud vault…"
           )
         }
         refreshAccountContent()
+        cloudSyncCoordinator?.notifyAccountSignedIn()
         true
       },
       onFailure = { err ->
@@ -126,23 +130,45 @@ class AccountViewModel(
   fun runManualSync() {
     _uiState.update { it.copy(isSyncing = true, statusMessage = null, errorMessage = null) }
     viewModelScope.launch {
-      when (val res = libraryRepository.syncSupportedAccountFavorites()) {
-        is AppResult.Success -> {
-          val (pulled, pushed) = res.data
-          _uiState.update {
-            it.copy(
-              isSyncing = false,
-              statusMessage = when {
-                pulled == 0 && pushed == 0 -> "Already in sync with your Internet Archive favorites."
-                else -> "Synced: $pulled pulled from Archive.org, $pushed pushed to your favorites."
-              }
-            )
+      val coordinator = cloudSyncCoordinator
+      if (coordinator != null) {
+        coordinator.runSyncNow(forceUpload = false).fold(
+          onSuccess = { summary ->
+            _uiState.update {
+              it.copy(
+                isSyncing = false,
+                statusMessage = "Sync complete: ${summary.toShortLabel()}"
+              )
+            }
+          },
+          onFailure = { err ->
+            _uiState.update {
+              it.copy(
+                isSyncing = false,
+                errorMessage = err.message ?: "Sync failed."
+              )
+            }
           }
+        )
+      } else {
+        when (val res = libraryRepository.syncSupportedAccountFavorites()) {
+          is AppResult.Success -> {
+            val (pulled, pushed) = res.data
+            _uiState.update {
+              it.copy(
+                isSyncing = false,
+                statusMessage = when {
+                  pulled == 0 && pushed == 0 -> "Already in sync with your Internet Archive favorites."
+                  else -> "Synced: $pulled pulled from Archive.org, $pushed pushed to your favorites."
+                }
+              )
+            }
+          }
+          is AppResult.Error -> _uiState.update {
+            it.copy(isSyncing = false, errorMessage = res.message)
+          }
+          is AppResult.Loading -> Unit
         }
-        is AppResult.Error -> _uiState.update {
-          it.copy(isSyncing = false, errorMessage = res.message)
-        }
-        is AppResult.Loading -> Unit
       }
       refreshAccountContent()
     }

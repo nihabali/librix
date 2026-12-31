@@ -892,10 +892,10 @@ fun AccountScreen(
         title = { Text("Sync Profile?") },
         text = {
           Text(
-            "Librix performs a two-way sync of your Internet Archive favorites:\n" +
-              "• Pulls remote Archive.org favorites into your offline Favorites.\n" +
-              "• Pushes your local Favorites and items inside local Collections to your Archive.org favorites.\n\n" +
-              "Note: Archive.org does not provide a public API for private named folders, so your folder names remain safely on-device and in Backup/Restore."
+            "Librix will run a two-way sync with your Internet Archive account:\n" +
+              "• Backs up & restores your local Collections (folders, items & saved files) and Favorites inside an AES-256-GCM encrypted vault.\n" +
+              "• Syncs public Archive.org Favorites when enabled in Settings → Cloud Sync.\n\n" +
+              "Tip: Enable Auto Sync in Settings so changes and app launches stay synced automatically."
           )
         },
         confirmButton = {
